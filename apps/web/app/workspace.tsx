@@ -267,6 +267,136 @@ function FoodPhoto({
   );
 }
 
+function FoodConditionFields({
+  prefix = "",
+  initial,
+}: {
+  prefix?: string;
+  initial?: Donation;
+}) {
+  const [category, setCategory] = useState(initial?.category ?? "COOKED");
+  const [condition, setCondition] = useState("");
+  const n = (key: string) => prefix + key;
+  const cooked = category === "COOKED" || category === "BAKERY";
+  const options = cooked
+    ? [
+        ["fresh", "Just prepared (within 30 minutes)"],
+        ["earlier", "Prepared 1–2 hours ago"],
+        ["custom", "Prepared earlier (choose time)"],
+      ]
+    : category === "PACKAGED"
+      ? [["sealed", "Sealed, unopened package"]]
+      : [["freshProduce", "Fresh and intact"]];
+  const oldDate = initial
+    ? new Date(
+        +new Date(initial.consumeBy) -
+          new Date(initial.consumeBy).getTimezoneOffset() * 60000,
+      )
+        .toISOString()
+        .slice(0, 16)
+    : undefined;
+  return (
+    <div className="form-stack">
+      <div className="form-row">
+        <Field label="Food category" name={n("category")}>
+          <select
+            name={n("category")}
+            value={category}
+            onChange={(e) => {
+              setCategory(e.target.value);
+              setCondition("");
+            }}
+          >
+            {categories.map(([v, l]) => (
+              <option key={v} value={v}>
+                {l}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label="Food condition" name={n("condition")}>
+          <select
+            required
+            name={n("condition")}
+            value={condition}
+            onChange={(e) => setCondition(e.target.value)}
+          >
+            <option value="">Choose condition</option>
+            {options.map(([v, l]) => (
+              <option key={v} value={v}>
+                {l}
+              </option>
+            ))}
+          </select>
+        </Field>
+        {condition === "custom" && (
+          <Field
+            label="Prepared at"
+            name={n("preparedAt")}
+            type="datetime-local"
+            defaultValue={
+              initial
+                ? new Date(
+                    +new Date(initial.preparedAt) -
+                      new Date(initial.preparedAt).getTimezoneOffset() * 60000,
+                  )
+                    .toISOString()
+                    .slice(0, 16)
+                : undefined
+            }
+          />
+        )}
+        <Field
+          label="Available until"
+          name={n("consumeBy")}
+          type="datetime-local"
+          defaultValue={oldDate}
+        />
+      </div>
+      <p className="small muted">
+        Choose a time by which the food must be handed over and used. Pickup
+        closes 15 minutes earlier.
+        {category === "PACKAGED"
+          ? " Check the original label and choose a time before its printed use-by date."
+          : ""}
+      </p>
+    </div>
+  );
+}
+function simpleFoodTiming(f: FormData, prefix = "", initial?: Donation) {
+  const condition = val(f, prefix + "condition"),
+    now = Date.now();
+  const deadline = +new Date(val(f, prefix + "consumeBy"));
+  const prepared =
+    condition === "custom"
+      ? +new Date(val(f, prefix + "preparedAt"))
+      : condition === "fresh"
+        ? now - 30 * 60000
+        : condition === "earlier"
+          ? now - 120 * 60000
+          : now;
+  const descriptions: Record<string, string> = {
+    fresh: "Just prepared (within 30 minutes)",
+    earlier: "Prepared 1–2 hours ago",
+    custom: "Prepared earlier; donor specified time",
+    sealed: "Sealed, unopened package",
+    freshProduce: "Fresh and intact",
+  };
+  return {
+    preparedAt: new Date(prepared).toISOString(),
+    pickupFrom: new Date(now).toISOString(),
+    pickupUntil: new Date(deadline - 15 * 60000).toISOString(),
+    consumeBy: new Date(deadline).toISOString(),
+    storage: initial?.storage || "Not reported",
+    temperature: descriptions[condition] || "Not reported",
+    packaging:
+      condition === "sealed"
+        ? "Donor reports sealed and unopened"
+        : initial?.packaging || "Not reported",
+    allergens: initial?.allergens || "Not disclosed; check with donor",
+    batch: initial?.batch || "",
+  };
+}
 function DonationForm({
   user,
   run,
@@ -294,15 +424,7 @@ function DonationForm({
       category: val(f, "category"),
       dietary: val(f, "dietary"),
       total: Number(f.get("total")),
-      preparedAt: iso(f, "preparedAt"),
-      pickupFrom: iso(f, "pickupFrom"),
-      pickupUntil: iso(f, "pickupUntil"),
-      consumeBy: iso(f, "consumeBy"),
-      storage: val(f, "storage"),
-      temperature: val(f, "temperature"),
-      packaging: val(f, "packaging"),
-      allergens: val(f, "allergens"),
-      batch: val(f, "batch"),
+      ...simpleFoodTiming(f, "", initial),
       location: val(f, "location"),
       city: val(f, "city"),
       area: val(f, "area"),
@@ -322,15 +444,7 @@ function DonationForm({
         category: val(f, id + "-category"),
         dietary: val(f, id + "-dietary"),
         total: Number(f.get(id + "-total")),
-        preparedAt: iso(f, id + "-preparedAt"),
-        pickupFrom: iso(f, id + "-pickupFrom"),
-        pickupUntil: iso(f, id + "-pickupUntil"),
-        consumeBy: iso(f, id + "-consumeBy"),
-        storage: val(f, id + "-storage"),
-        temperature: val(f, id + "-temperature"),
-        packaging: val(f, id + "-packaging"),
-        allergens: val(f, id + "-allergens"),
-        batch: val(f, id + "-batch"),
+        ...simpleFoodTiming(f, id + "-"),
       })),
     ];
     const ok = await run(
@@ -370,13 +484,6 @@ function DonationForm({
         />
       </Field>
       <div className="form-row three">
-        <Field label="Food category" name="category">
-          <Select
-            name="category"
-            options={categories}
-            defaultValue={initial?.category}
-          />
-        </Field>
         <Field label="Dietary classification" name="dietary">
           <Select
             name="dietary"
@@ -393,98 +500,7 @@ function DonationForm({
           max={10000}
         />
       </div>
-      <hr />
-      <h3>Timing & handling</h3>
-      <div className="form-row">
-        <Field
-          label="Prepared at (local time)"
-          name="preparedAt"
-          type="datetime-local"
-          defaultValue={
-            initial
-              ? new Date(
-                  +new Date(initial.preparedAt) -
-                    new Date(initial.preparedAt).getTimezoneOffset() * 60000,
-                )
-                  .toISOString()
-                  .slice(0, 16)
-              : localTime(-1)
-          }
-        />
-        <Field
-          label="Pickup opens"
-          name="pickupFrom"
-          type="datetime-local"
-          defaultValue={
-            initial
-              ? new Date(
-                  +new Date(initial.pickupFrom) -
-                    new Date(initial.pickupFrom).getTimezoneOffset() * 60000,
-                )
-                  .toISOString()
-                  .slice(0, 16)
-              : localTime(0)
-          }
-        />
-        <Field
-          label="Pickup deadline"
-          name="pickupUntil"
-          type="datetime-local"
-          defaultValue={
-            initial
-              ? new Date(
-                  +new Date(initial.pickupUntil) -
-                    new Date(initial.pickupUntil).getTimezoneOffset() * 60000,
-                )
-                  .toISOString()
-                  .slice(0, 16)
-              : localTime(2)
-          }
-        />
-        <Field
-          label="Declared consumption deadline"
-          name="consumeBy"
-          type="datetime-local"
-          defaultValue={
-            initial
-              ? new Date(
-                  +new Date(initial.consumeBy) -
-                    new Date(initial.consumeBy).getTimezoneOffset() * 60000,
-                )
-                  .toISOString()
-                  .slice(0, 16)
-              : localTime(3)
-          }
-        />
-      </div>
-      <div className="form-row">
-        <Field
-          label="Storage and handling"
-          name="storage"
-          defaultValue={initial?.storage}
-        />
-        <Field
-          label="Recorded temperature / condition"
-          name="temperature"
-          defaultValue={initial?.temperature}
-        />
-        <Field
-          label="Packaging condition"
-          name="packaging"
-          defaultValue={initial?.packaging}
-        />
-        <Field
-          label="Allergens (or explicitly unknown)"
-          name="allergens"
-          defaultValue={initial?.allergens}
-        />
-        <Field
-          label="Batch number (where applicable)"
-          name="batch"
-          defaultValue={initial?.batch ?? ""}
-          required={false}
-        />
-      </div>
+      <FoodConditionFields initial={initial} />
       {!initial &&
         extraItems.map((id, index) => (
           <section key={id} className="panel form-stack">
@@ -502,9 +518,6 @@ function DonationForm({
             <Field label={"Food name " + (index + 2)} name={id + "-name"} />
             <Field label="Description" name={id + "-description"} />
             <div className="form-row three">
-              <Field label="Food category" name={id + "-category"}>
-                <Select name={id + "-category"} options={categories} />
-              </Field>
               <Field label="Dietary classification" name={id + "-dietary"}>
                 <Select name={id + "-dietary"} options={diets} />
               </Field>
@@ -516,49 +529,7 @@ function DonationForm({
                 max={10000}
               />
             </div>
-            <div className="form-row">
-              <Field
-                label="Prepared at"
-                name={id + "-preparedAt"}
-                type="datetime-local"
-                defaultValue={localTime(-1)}
-              />
-              <Field
-                label="Pickup opens"
-                name={id + "-pickupFrom"}
-                type="datetime-local"
-                defaultValue={localTime(0)}
-              />
-              <Field
-                label="Pickup deadline"
-                name={id + "-pickupUntil"}
-                type="datetime-local"
-                defaultValue={localTime(2)}
-              />
-              <Field
-                label="Declared consumption deadline"
-                name={id + "-consumeBy"}
-                type="datetime-local"
-                defaultValue={localTime(3)}
-              />
-            </div>
-            <div className="form-row">
-              <Field label="Storage and handling" name={id + "-storage"} />
-              <Field
-                label="Recorded temperature / condition"
-                name={id + "-temperature"}
-              />
-              <Field label="Packaging condition" name={id + "-packaging"} />
-              <Field
-                label="Allergens (or explicitly unknown)"
-                name={id + "-allergens"}
-              />
-              <Field
-                label="Batch number"
-                name={id + "-batch"}
-                required={false}
-              />
-            </div>
+            <FoodConditionFields prefix={id + "-"} />
           </section>
         ))}
       {!initial && (
@@ -599,8 +570,9 @@ function DonationForm({
         <input type="checkbox" name="declaration" required />
         <span>
           I declare all listed items are unused, unserved surplus food, and the
-          declared handling information is accurate. I understand this is not a
-          safety certification.
+          declared condition and available-until time are accurate, and any
+          packaged food is within its original label date. I understand this is
+          not a safety certification.
         </span>
       </label>
       <div className="notice neutral">
@@ -1053,7 +1025,7 @@ function DiscoverWorkspace({
                     <div className="reserve-row">
                       <input
                         type="number"
-                        aria-label={"Servings for " + d.name}
+                        aria-label={"Servings to reserve for " + d.name}
                         min={1}
                         max={Math.min(user.capacity, d.available)}
                         value={qty[d.id] ?? "1"}

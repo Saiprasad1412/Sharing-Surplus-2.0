@@ -3,6 +3,12 @@ import { PrismaClient } from "@prisma/client";
 import { randomUUID } from "node:crypto";
 const db = new PrismaClient();
 const base = "http://127.0.0.1:4310";
+function futureLocal(hours: number) {
+  const d = new Date(Date.now() + hours * 3600000);
+  return new Date(+d - d.getTimezoneOffset() * 60000)
+    .toISOString()
+    .slice(0, 16);
+}
 async function signIn(page: Page, role: string) {
   await page.goto(base + "/login");
   await page.getByRole("button", { name: role, exact: true }).click();
@@ -84,15 +90,9 @@ test("donor → recipient → volunteer → verified completion using browser", 
     await donor
       .getByLabel("Description", { exact: true })
       .fill("Fictional browser test listing");
-    await donor.getByLabel("Estimated servings").fill("100");
-    await donor.getByLabel("Storage and handling").fill("Demo storage");
-    await donor
-      .getByLabel("Recorded temperature / condition")
-      .fill("Demo only");
-    await donor.getByLabel("Packaging condition").fill("Demo packaging");
-    await donor
-      .getByLabel("Allergens (or explicitly unknown)")
-      .fill("Demo allergens");
+    await donor.getByLabel("Estimated servings").fill("5");
+    await donor.getByLabel("Food condition").selectOption("fresh");
+    await donor.getByLabel("Available until").fill(futureLocal(3));
     await donor
       .getByLabel("Private pickup address")
       .fill("Fictional QA pickup location");
@@ -116,7 +116,8 @@ test("donor → recipient → volunteer → verified completion using browser", 
     await rec.getByPlaceholder("Search available food").fill(prefix);
     const card = rec.locator(".donation-card").filter({ hasText: prefix });
     await expect(card).toBeVisible();
-    await card.getByRole("spinbutton").fill("40");
+    await expect(card).toContainText("5 of 5 servings available");
+    await card.getByRole("spinbutton").fill("4");
     await card.getByRole("button", { name: "Reserve" }).click();
     await expect(
       rec.getByText("Saved successfully.", { exact: true }),
@@ -349,35 +350,29 @@ test("multi-item donor form preserves separate portions and deadlines", async ({
     await page
       .getByLabel("Description", { exact: true })
       .fill("Fictional first item");
-    await page.getByLabel("Estimated servings").fill("11");
-    await page.getByLabel("Storage and handling").fill("Demo storage");
-    await page.getByLabel("Recorded temperature / condition").fill("Demo only");
-    await page.getByLabel("Packaging condition").fill("Demo packaging");
-    await page
-      .getByLabel("Allergens (or explicitly unknown)")
-      .fill("Demo allergens");
+    await page.getByLabel("Estimated servings").fill("5");
+    await page.getByLabel("Food condition").selectOption("fresh");
+    await page.getByLabel("Available until").fill(futureLocal(3));
     await page
       .getByLabel("Private pickup address")
       .fill("Fictional group pickup");
     await page.getByRole("button", { name: "Add another food item" }).click();
-    const item = page
-      .locator("section")
-      .filter({
-        has: page.getByRole("heading", { name: "Food item 2", exact: true }),
-      });
+    const item = page.locator("section").filter({
+      has: page.getByRole("heading", { name: "Food item 2", exact: true }),
+    });
     await item.getByLabel("Food name 2").fill(names[1]);
     await item
       .getByLabel("Description", { exact: true })
       .fill("Fictional second item");
     await item.getByLabel("Estimated servings").fill("17");
-    await item.getByLabel("Storage and handling").fill("Demo storage");
-    await item.getByLabel("Recorded temperature / condition").fill("Demo only");
-    await item.getByLabel("Packaging condition").fill("Demo packaging");
-    await item
-      .getByLabel("Allergens (or explicitly unknown)")
-      .fill("Demo allergens");
+    await item.getByLabel("Food category").selectOption("PACKAGED");
+    await item.getByLabel("Food condition").selectOption("sealed");
+    await expect(item.getByLabel("Available until")).toBeVisible();
+    await expect(
+      item.getByLabel("Recorded temperature / condition"),
+    ).toHaveCount(0);
     const firstDeadline = await page
-      .getByLabel("Declared consumption deadline")
+      .getByLabel("Available until")
       .first()
       .inputValue();
     const secondDate = new Date(new Date(firstDeadline).getTime() + 60 * 60000);
@@ -386,7 +381,7 @@ test("multi-item donor form preserves separate portions and deadlines", async ({
     )
       .toISOString()
       .slice(0, 16);
-    await item.getByLabel("Declared consumption deadline").fill(secondLocal);
+    await item.getByLabel("Available until").fill(secondLocal);
     await page.getByRole("checkbox", { name: /I declare/ }).check();
     await page.getByRole("button", { name: "Publish 2 food items" }).click();
     await expect(
@@ -402,7 +397,10 @@ test("multi-item donor form preserves separate portions and deadlines", async ({
     expect(list).toHaveLength(2);
     expect(list[0].groupId).toBeTruthy();
     expect(list[0].groupId).toEqual(list[1].groupId);
-    expect(list.map((x) => x.total)).toEqual([11, 17]);
+    expect(list.map((x) => x.total)).toEqual([5, 17]);
+    await expect(
+      page.locator(".donation-card").filter({ hasText: names[0] }),
+    ).toContainText("5 of 5 servings available");
     expect(+list[1].consumeBy).toBeGreaterThan(+list[0].consumeBy);
   } finally {
     await db.donation.deleteMany({ where: { name: { in: names } } });

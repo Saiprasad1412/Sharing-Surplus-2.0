@@ -394,7 +394,7 @@ export function DonationCard({
       <div className="donation-metrics">
         <span>
           <Utensils size={16} />
-          <b>{d.available}</b> servings
+          <b>{d.available}</b> of {d.total} servings available
         </span>
         <span>
           <Clock size={16} /> Until {when(d.pickupUntil)}
@@ -409,15 +409,14 @@ export function DonationCard({
         <summary>Food details</summary>
         <p>{d.description}</p>
         <p>
-          <b>Storage:</b> {d.storage}
+          <b>Food condition (donor reported):</b> {d.temperature}
           <br />
-          <b>Temperature:</b> {d.temperature}
+          <b>Available until:</b> {when(d.consumeBy)}
           <br />
-          <b>Packaging:</b> {d.packaging}
-          <br />
-          <b>Allergens:</b> {d.allergens}
-          <br />
-          <b>Declared use-by:</b> {when(d.consumeBy)}
+          <small>
+            Check the food and any allergen information with the donor before
+            accepting.
+          </small>
         </p>
       </details>
       {children}
