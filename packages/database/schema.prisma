@@ -109,6 +109,7 @@ model Donation {
   status DonationStatus @default(DRAFT)
   createdAt DateTime @default(now())
   allocations Allocation[]
+  recurringSchedule RecurringSchedule?
   @@index([status,city,pickupUntil])
   @@index([donorId])
   @@index([groupId])
@@ -215,4 +216,16 @@ model CustodyChallenge {
   attempts Int @default(0)
   consumedAt DateTime?
   @@id([allocationId,kind])
+}
+
+model RecurringSchedule {
+  id String @id @default(uuid())
+  sourceDonationId String @unique
+  source Donation @relation(fields:[sourceDonationId],references:[id],onDelete:Cascade)
+  cadence String
+  nextAt DateTime
+  active Boolean @default(true)
+  lastDraftId String?
+  createdAt DateTime @default(now())
+  @@index([active,nextAt])
 }

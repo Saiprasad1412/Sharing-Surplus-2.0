@@ -52,6 +52,12 @@ import {
 import { photo } from "./photos";
 import { approximateLocation, haversine } from "./geo";
 import { listMessages, sendMessage, receipt, report } from "./coordination";
+import {
+  scheduleDraft,
+  pauseDraft,
+  failHandoff,
+  runOperations,
+} from "./operations";
 @Controller("api")
 class ApiController {
   @Get("health") async health() {
@@ -196,6 +202,31 @@ class ApiController {
     @Body() b: unknown,
   ) {
     return createDonationGroup(await authenticate(r), b);
+  }
+  @Post("donations/:id/recurring") async recurring(
+    @Req() r: Request,
+    @Param("id") id: string,
+    @Body() b: unknown,
+  ) {
+    return scheduleDraft(await authenticate(r), id, b);
+  }
+  @Post("recurring/:id/pause") async pauseRecurring(
+    @Req() r: Request,
+    @Param("id") id: string,
+  ) {
+    return pauseDraft(await authenticate(r), id);
+  }
+  @Post("allocations/:id/fail-handoff") async fail(
+    @Req() r: Request,
+    @Param("id") id: string,
+    @Body() b: unknown,
+  ) {
+    return failHandoff(await authenticate(r), id, b);
+  }
+  @Post("admin/reconcile") async reconcile(@Req() r: Request) {
+    const u = await authenticate(r);
+    requireRole(u, "ADMIN");
+    return runOperations();
   }
   @Post("donations/:id/edit") async edit(
     @Req() r: Request,
@@ -441,6 +472,15 @@ class ApiController {
               approxLat: true,
               approxLng: true,
               batch: true,
+              recurringSchedule: {
+                select: {
+                  id: true,
+                  cadence: true,
+                  nextAt: true,
+                  active: true,
+                  lastDraftId: true,
+                },
+              },
             },
           })
         : Promise.resolve([]),
@@ -685,6 +725,12 @@ async function main() {
   app.enableShutdownHooks();
   await db.$connect();
   await app.listen(Number(process.env.API_PORT || 4311), "127.0.0.1");
+  const timer = setInterval(() => {
+    void runOperations().catch(() =>
+      console.warn("Local operations reconcile failed; will retry."),
+    );
+  }, 60000);
+  timer.unref();
 }
 main().catch(() => {
   console.error(

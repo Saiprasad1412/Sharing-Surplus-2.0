@@ -418,6 +418,7 @@ export async function assign(u: User, id: string) {
     if ((haversine(u, a.donation) ?? 0) > u.serviceRadiusKm)
       throw new ConflictException("Collection is outside your service radius.");
     if (
+      a.donation.status !== "PUBLISHED" ||
       a.donation.city !== u.city ||
       a.quantity > u.capacity ||
       a.donation.pickupUntil <= new Date() ||
@@ -491,7 +492,8 @@ export async function transition(
     const now = new Date();
     if (
       action === "collect" &&
-      (now < a.donation.pickupFrom ||
+      (a.donation.status !== "PUBLISHED" ||
+        now < a.donation.pickupFrom ||
         now >= a.donation.pickupUntil ||
         now >= a.donation.consumeBy)
     )
@@ -502,7 +504,7 @@ export async function transition(
       );
     if (
       ["transit", "arrive", "confirm"].includes(action) &&
-      now >= a.donation.consumeBy
+      (now >= a.donation.consumeBy || a.donation.status === "CANCELLED")
     )
       throw new ConflictException(
         "Food consumption deadline passed. Report an incident or reject instead.",

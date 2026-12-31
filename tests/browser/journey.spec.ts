@@ -440,6 +440,22 @@ test("multi-item donor form preserves separate portions and deadlines", async ({
       page.locator(".donation-card").filter({ hasText: names[0] }),
     ).toContainText("5 of 5 servings available");
     expect(+list[1].consumeBy).toBeGreaterThan(+list[0].consumeBy);
+    const itemCard = page
+      .locator(".donation-card")
+      .filter({ hasText: names[0] });
+    await itemCard.getByText("Repeat donation", { exact: true }).click();
+    await itemCard.getByLabel("Repeat frequency").selectOption("DAILY");
+    await itemCard.getByLabel("Next draft time").fill(futureLocal(24));
+    await itemCard
+      .getByRole("button", { name: "Save recurring schedule" })
+      .click();
+    await expect(
+      itemCard.getByText("Recurring draft scheduled", { exact: true }),
+    ).toBeVisible();
+    await itemCard.getByRole("button", { name: "Pause schedule" }).click();
+    await expect(
+      itemCard.getByText("Repeat donation", { exact: true }),
+    ).toBeVisible();
   } finally {
     await db.donation.deleteMany({ where: { name: { in: names } } });
   }

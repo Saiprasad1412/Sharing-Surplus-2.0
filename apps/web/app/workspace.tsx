@@ -745,6 +745,95 @@ function nextHandoffStep(
       return "This allocation is closed. Review the recorded status or report an incident.";
   }
 }
+function RecurringControls({
+  d,
+  run,
+  busy,
+}: {
+  d: Donation;
+  run: (p: string, b: unknown) => Promise<boolean>;
+  busy: boolean;
+}) {
+  const [cadence, SetCadence] = useState(
+    d.recurringSchedule?.cadence ?? "WEEKLY",
+  );
+  const [next, SetNext] = useState(
+    d.recurringSchedule?.nextAt
+      ? new Date(
+          +new Date(d.recurringSchedule.nextAt) -
+            new Date(d.recurringSchedule.nextAt).getTimezoneOffset() * 60000,
+        )
+          .toISOString()
+          .slice(0, 16)
+      : localTime(24),
+  );
+  return (
+    <details className="conversation-details">
+      <summary>
+        {d.recurringSchedule?.active
+          ? "Recurring draft scheduled"
+          : "Repeat donation"}
+      </summary>
+      <div className="form-stack">
+        {d.recurringSchedule?.active && (
+          <p className="small muted">
+            Next draft: {when(d.recurringSchedule.nextAt)}
+          </p>
+        )}
+        <label className="field">
+          <span>Repeat</span>
+          <select
+            aria-label="Repeat frequency"
+            value={cadence}
+            onChange={(e) => SetCadence(e.target.value)}
+          >
+            <option value="DAILY">Every day</option>
+            <option value="WEEKLY">Every week</option>
+          </select>
+        </label>
+        <label className="field">
+          <span>Next draft time</span>
+          <input
+            aria-label="Next draft time"
+            type="datetime-local"
+            min={localTime(0)}
+            value={next}
+            onChange={(e) => SetNext(e.target.value)}
+          />
+        </label>
+        <p className="small muted">
+          Creates a new draft only. Review the fresh food details and confirm
+          before publishing.
+        </p>
+        <div className="form-actions">
+          <Button
+            disabled={busy || !next || +new Date(next) <= Date.now()}
+            onClick={() =>
+              run("donations/" + d.id + "/recurring", {
+                cadence,
+                nextAt: new Date(next).toISOString(),
+              })
+            }
+          >
+            Save recurring schedule
+          </Button>
+          {d.recurringSchedule?.active && (
+            <Button
+              kind="outline"
+              disabled={busy}
+              onClick={() =>
+                run("recurring/" + d.recurringSchedule!.id + "/pause", {})
+              }
+            >
+              Pause schedule
+            </Button>
+          )}
+        </div>
+      </div>
+    </details>
+  );
+}
+
 function AllocationCard({
   a,
   user,
@@ -758,6 +847,7 @@ function AllocationCard({
 }) {
   const [messagesOpen, SetMessagesOpen] = useState(false);
   const [code, setCode] = useState("");
+  const [failReason, setFailReason] = useState("");
   const [editDropoff, SetEditDropoff] = useState(false);
   const [dropoffInput, SetDropoffInput] = useState(a.dropoffAddress ?? "");
   const [challenge, setChallenge] = useState<{
@@ -1074,6 +1164,68 @@ function AllocationCard({
           </Button>
         ))}
       </div>
+      {volunteer &&
+        ["ASSIGNED", "COLLECTED", "IN_TRANSIT", "DELIVERED"].includes(
+          a.status,
+        ) && (
+          <details className="conversation-details">
+            <summary>Unable to complete this handoff?</summary>
+            <div className="form-stack">
+              <label className="field">
+                <span>Reason</span>
+                <select
+                  aria-label="Failed handoff reason"
+                  value={failReason}
+                  onChange={(e) => setFailReason(e.target.value)}
+                >
+                  <option value="">Choose a reason</option>
+                  {a.status === "ASSIGNED" ? (
+                    <>
+                      <option value="UNABLE_TO_COLLECT">
+                        I cannot complete the pickup
+                      </option>
+                      <option value="DONOR_UNAVAILABLE">
+                        Food or donor unavailable
+                      </option>
+                    </>
+                  ) : (
+                    <option value="UNABLE_TO_DELIVER">
+                      Unable to complete delivery
+                    </option>
+                  )}
+                  <option value="FOOD_CONCERN">Food condition concern</option>
+                </select>
+              </label>
+              <p className="small muted">
+                Only report after checking the situation. Food concerns or
+                failed delivery go to the coordinator; never mark incomplete
+                food as delivered.
+              </p>
+              <Button
+                kind="outline"
+                disabled={busy || !failReason}
+                onClick={async () => {
+                  if (
+                    await run("allocations/" + a.id + "/fail-handoff", {
+                      reason: failReason,
+                    })
+                  )
+                    setFailReason("");
+                }}
+              >
+                Report failed handoff
+              </Button>
+            </div>
+          </details>
+        )}
+      {a.events
+        ?.filter((e) => e.note)
+        .slice(-2)
+        .map((e, i) => (
+          <p className="small muted" key={i}>
+            {when(e.createdAt)}: {e.note}
+          </p>
+        ))}
       {(donor || recipient || volunteer) && (
         <>
           <details
@@ -1720,6 +1872,7 @@ export function Workspace({
                                     "COMPLETED",
                                     "CANCELLED",
                                     "REJECTED",
+                                    "DISPUTED",
                                   ].includes(a.status),
                               ).length
                       }
@@ -1850,6 +2003,9 @@ export function Workspace({
                     <div className="card-grid">
                       {dash.donations.map((d) => (
                         <DonationCard key={d.id} d={d}>
+                          {donor && d.status !== "CANCELLED" && (
+                            <RecurringControls d={d} run={run} busy={busy} />
+                          )}
                           {d.groupId && (
                             <span className="tag">
                               Group {d.groupId.slice(0, 8)}

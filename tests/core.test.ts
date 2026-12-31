@@ -5,6 +5,7 @@ import { PrismaClient } from "@prisma/client";
 import { checkTimes, matchScore } from "../apps/api/src/donations";
 import { haversine, approximateLocation } from "../apps/api/src/geo";
 import { hashPassword } from "../apps/api/src/auth";
+import { recurringNext } from "../apps/api/src/operations";
 import QRCode from "qrcode";
 import sharp from "sharp";
 import { decodeHandoffPixels } from "../apps/web/app/handoff-scanner";
@@ -78,6 +79,16 @@ const makeDonation = (name: string, total = 100) => ({
   area: "Test area",
   declaration: true,
   draft: false,
+});
+test("recurring schedule skips missed occurrences and advances exactly once", () => {
+  assert.equal(
+    recurringNext(
+      new Date("2026-12-01T12:00:00Z"),
+      7,
+      new Date("2026-12-20T12:00:00Z"),
+    ).toISOString(),
+    "2026-12-22T12:00:00.000Z",
+  );
 });
 test("QR decoder accepts only real handoff-formatted codes from pixels", async () => {
   for (const [value, expected] of [
@@ -702,6 +713,246 @@ test("live PostgreSQL lifecycle, concurrent split reservations, isolation and au
           (await db.donation.findUniqueOrThrow({ where: { id: group[1].id } }))
             .available,
           13,
+        );
+      },
+    );
+    await t.test(
+      "recurring schedules make only one new unreviewed draft and can pause",
+      async () => {
+        const source = await req(
+          "donations",
+          makeDonation("recurring template", 10),
+          donor,
+        );
+        assert.equal(source.status, 201);
+        const path = "donations/" + source.data.id + "/recurring";
+        assert.equal(
+          (
+            await req(
+              path,
+              {
+                cadence: "DAILY",
+                nextAt: new Date(Date.now() - 1000).toISOString(),
+              },
+              donor,
+            )
+          ).status,
+          400,
+        );
+        assert.equal(
+          (
+            await req(
+              path,
+              {
+                cadence: "WEEKLY",
+                nextAt: new Date(Date.now() + 86400000).toISOString(),
+              },
+              a,
+            )
+          ).status,
+          403,
+        );
+        const schedule = await req(
+          path,
+          {
+            cadence: "DAILY",
+            nextAt: new Date(Date.now() + 86400000).toISOString(),
+          },
+          donor,
+        );
+        assert.equal(schedule.status, 201);
+        await db.recurringSchedule.update({
+          where: { id: schedule.data.id },
+          data: { nextAt: new Date(Date.now() - 1000) },
+        });
+        await Promise.all([
+          req("admin/reconcile", {}, admin),
+          req("admin/reconcile", {}, admin),
+        ]);
+        const row = await db.recurringSchedule.findUniqueOrThrow({
+          where: { id: schedule.data.id },
+        });
+        assert.ok(row.lastDraftId);
+        const d = await db.donation.findUniqueOrThrow({
+          where: { id: row.lastDraftId! },
+        });
+        assert.equal(d.status, "DRAFT");
+        assert.equal(d.declaration, false);
+        assert.equal(d.available, 10);
+        assert.equal(d.photoKey, null);
+        assert.equal(d.temperature, "Not yet declared");
+        assert.equal(
+          (await req("donations/" + d.id + "/publish", {}, donor)).status,
+          409,
+        );
+        await req("admin/reconcile", {}, admin);
+        assert.equal(
+          await db.donation.count({
+            where: { name: d.name, donorId: donor.id },
+          }),
+          2,
+        );
+        assert.equal(
+          (await req("recurring/" + row.id + "/pause", {}, a)).status,
+          403,
+        );
+        assert.equal(
+          (await req("recurring/" + row.id + "/pause", {}, donor)).status,
+          201,
+        );
+        assert.equal(
+          (
+            await db.recurringSchedule.findUniqueOrThrow({
+              where: { id: row.id },
+            })
+          ).active,
+          false,
+        );
+      },
+    );
+    await t.test(
+      "volunteer failure requeues eligible food; expiry closes reservation; after custody dispute never redistributes",
+      async () => {
+        const r = await req("donations", makeDonation("failure", 12), donor);
+        assert.equal(r.status, 201);
+        const reserve = await req(
+          "donations/" + r.data.id + "/reserve",
+          {
+            quantity: 3,
+            requestKey: randomUUID(),
+            dropoffAddress: "Fictional QA destination",
+          },
+          a,
+        );
+        assert.equal(reserve.status, 201);
+        const path = "allocations/" + reserve.data.id + "/";
+        assert.equal((await req(path + "assign", {}, volunteer)).status, 201);
+        const code = await req(
+          path + "custody-code",
+          { kind: "PICKUP" },
+          volunteer,
+        );
+        assert.equal(code.status, 201);
+        assert.equal(
+          (
+            await req(
+              path + "fail-handoff",
+              { reason: "UNABLE_TO_COLLECT" },
+              volunteer,
+            )
+          ).status,
+          201,
+        );
+        assert.equal(
+          (
+            await db.allocation.findUniqueOrThrow({
+              where: { id: reserve.data.id },
+            })
+          ).status,
+          "RESERVED",
+        );
+        assert.equal(
+          (
+            await db.delivery.findUniqueOrThrow({
+              where: { allocationId: reserve.data.id },
+            })
+          ).volunteerId,
+          null,
+        );
+        assert.equal(
+          (await db.donation.findUniqueOrThrow({ where: { id: r.data.id } }))
+            .available,
+          9,
+        );
+        assert.equal((await req(path + "assign", {}, volunteer)).status, 201);
+        await db.donation.update({
+          where: { id: r.data.id },
+          data: {
+            pickupUntil: new Date(Date.now() - 1000),
+            consumeBy: new Date(Date.now() - 500),
+          },
+        });
+        await req("admin/reconcile", {}, admin);
+        assert.equal(
+          (
+            await db.allocation.findUniqueOrThrow({
+              where: { id: reserve.data.id },
+            })
+          ).status,
+          "CANCELLED",
+        );
+        assert.equal(
+          (await db.donation.findUniqueOrThrow({ where: { id: r.data.id } }))
+            .available,
+          12,
+        );
+        assert.equal(
+          (await req(path + "collect", { code: code.data.code }, donor)).status,
+          409,
+        );
+        const second = await req(
+          "donations",
+          makeDonation("post pickup failure", 15),
+          donor,
+        );
+        const rs = await req(
+          "donations/" + second.data.id + "/reserve",
+          {
+            quantity: 4,
+            requestKey: randomUUID(),
+            dropoffAddress: "Fictional QA destination",
+          },
+          a,
+        );
+        const p2 = "allocations/" + rs.data.id + "/";
+        assert.equal((await req(p2 + "assign", {}, volunteer)).status, 201);
+        const c = await req(p2 + "custody-code", { kind: "PICKUP" }, volunteer);
+        assert.equal(
+          (await req(p2 + "collect", { code: c.data.code }, donor)).status,
+          201,
+        );
+        assert.equal((await req(p2 + "transit", {}, volunteer)).status, 201);
+        assert.equal(
+          (
+            await req(
+              p2 + "fail-handoff",
+              { reason: "UNABLE_TO_DELIVER" },
+              volunteer,
+            )
+          ).status,
+          201,
+        );
+        assert.equal(
+          (await db.allocation.findUniqueOrThrow({ where: { id: rs.data.id } }))
+            .status,
+          "DISPUTED",
+        );
+        assert.equal(
+          (
+            await db.donation.findUniqueOrThrow({
+              where: { id: second.data.id },
+            })
+          ).available,
+          11,
+        );
+        assert.equal((await req(p2 + "arrive", {}, volunteer)).status, 409);
+        assert.equal(
+          (
+            await fetch(host + "allocations/" + rs.data.id + "/receipt.csv", {
+              headers: { Cookie: a.cookie },
+            })
+          ).status,
+          409,
+        );
+        assert.equal(
+          (
+            await req(
+              p2 + "fail-handoff",
+              { reason: "UNABLE_TO_DELIVER" },
+              volunteer,
+            )
+          ).status,
+          409,
         );
       },
     );

@@ -17,6 +17,13 @@ export type User = {
 export type Donation = {
   id: string;
   groupId?: string | null;
+  recurringSchedule?: {
+    id: string;
+    cadence: string;
+    nextAt: string;
+    active: boolean;
+    lastDraftId?: string | null;
+  } | null;
   name: string;
   description: string;
   category: string;
