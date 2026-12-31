@@ -36,6 +36,8 @@ import {
 import {
   browse,
   createDonation,
+  createDonationGroup,
+  generateCustody,
   publish,
   cancelDonation,
   reserve,
@@ -188,6 +190,12 @@ class ApiController {
   @Post("donations") async create(@Req() r: Request, @Body() b: unknown) {
     return createDonation(await authenticate(r), b);
   }
+  @Post("donations/group") async createGroup(
+    @Req() r: Request,
+    @Body() b: unknown,
+  ) {
+    return createDonationGroup(await authenticate(r), b);
+  }
   @Post("donations/:id/edit") async edit(
     @Req() r: Request,
     @Param("id") id: string,
@@ -260,12 +268,20 @@ class ApiController {
   ) {
     return assign(await authenticate(r), id);
   }
+  @Post("allocations/:id/custody-code") async custodyCode(
+    @Req() r: Request,
+    @Param("id") id: string,
+    @Body() b: unknown,
+  ) {
+    return generateCustody(await authenticate(r), id, b);
+  }
   @Post("allocations/:id/:action") async transition(
     @Req() r: Request,
     @Param("id") id: string,
     @Param("action") a: string,
+    @Body() b: unknown,
   ) {
-    return transition(await authenticate(r), id, a);
+    return transition(await authenticate(r), id, a, b);
   }
   @Post("requests") async requests(@Req() r: Request, @Body() b: unknown) {
     let u = await authenticate(r);

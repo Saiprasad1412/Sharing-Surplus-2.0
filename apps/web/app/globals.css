@@ -1990,3 +1990,5 @@ input:disabled {
     margin-top: 8px;
   }
 }
+
+.custody-panel{margin:1rem 0;padding:1rem;gap:.65rem}.custody-code{display:flex;align-items:center;gap:1rem;flex-wrap:wrap}.custody-code img{border-radius:10px;background:white;padding:6px}.custody-code strong{font-family:ui-monospace,monospace;letter-spacing:.12em;font-size:1.15rem;overflow-wrap:anywhere}

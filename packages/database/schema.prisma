@@ -82,6 +82,7 @@ model Session {
 model Donation {
   id String @id @default(uuid())
   donorId String
+  groupId String?
   donor User @relation(fields:[donorId],references:[id])
   name String
   description String
@@ -110,6 +111,7 @@ model Donation {
   allocations Allocation[]
   @@index([status,city,pickupUntil])
   @@index([donorId])
+  @@index([groupId])
 }
 model Allocation {
   id String @id @default(uuid())
@@ -124,6 +126,7 @@ model Allocation {
   delivery Delivery?
   events TrackingEvent[]
   messages Message[]
+  challenges CustodyChallenge[]
   @@index([donationId,status])
   @@index([recipientId,status])
 }
@@ -198,4 +201,17 @@ model Message {
   text String
   createdAt DateTime @default(now())
   @@index([allocationId,createdAt])
+}
+
+model CustodyChallenge {
+  allocationId String
+  allocation Allocation @relation(fields:[allocationId],references:[id],onDelete:Cascade)
+  kind String
+  hash String
+  salt String
+  issuedAt DateTime
+  expiresAt DateTime
+  attempts Int @default(0)
+  consumedAt DateTime?
+  @@id([allocationId,kind])
 }

@@ -143,20 +143,32 @@ test("donor → recipient → volunteer → verified completion using browser", 
     await expect(
       vol.getByText("Saved successfully.", { exact: true }),
     ).toContainText("Saved");
+    await vol.getByRole("button", { name: "My deliveries" }).click();
+    const vtrack = vol.locator(".tracking-card").filter({ hasText: prefix });
+    await vtrack.getByRole("button", { name: "Generate handoff code" }).click();
+    await expect(vtrack.getByTestId("handoff-code")).toBeVisible();
+    const pickupCode = await vtrack.getByTestId("handoff-code").innerText();
     await donor.getByRole("button", { name: "Delivery tracking" }).click();
     await donor.getByRole("button", { name: "Refresh dashboard" }).click();
     const track = donor.locator(".tracking-card").filter({ hasText: prefix });
     await expect(track).toBeVisible();
+    await track
+      .getByRole("textbox", { name: "One-time handoff code" })
+      .fill(pickupCode);
     await track.getByRole("button", { name: "Confirm collection" }).click();
     await expect(track).toContainText("Collected");
-    await vol.getByRole("button", { name: "My deliveries" }).click();
     await vol.getByRole("button", { name: "Refresh dashboard" }).click();
-    const vtrack = vol.locator(".tracking-card").filter({ hasText: prefix });
     await vtrack.getByRole("button", { name: "Start transit" }).click();
     await vtrack.getByRole("button", { name: "Mark arrived" }).click();
     await expect(vtrack).toContainText("Delivered");
+    await vtrack.getByRole("button", { name: "Generate handoff code" }).click();
+    await expect(vtrack.getByTestId("handoff-code")).toBeVisible();
+    const deliveryCode = await vtrack.getByTestId("handoff-code").innerText();
     await rec.getByRole("button", { name: "Refresh dashboard" }).click();
     const rtrack = rec.locator(".tracking-card").filter({ hasText: prefix });
+    await rtrack
+      .getByRole("textbox", { name: "One-time handoff code" })
+      .fill(deliveryCode);
     await rtrack.getByRole("button", { name: "Confirm delivery" }).click();
     await expect(rtrack.locator(".tag")).toHaveText("Completed");
     await rec.reload();
@@ -320,5 +332,79 @@ test("PWA offline fallback never caches private API or pages", async ({
     await ctx.setOffline(false);
   } finally {
     await ctx.close();
+  }
+});
+
+test("multi-item donor form preserves separate portions and deadlines", async ({
+  page,
+}) => {
+  const prefix = "Browser Group QA " + randomUUID().slice(0, 8);
+  const names = [prefix + " A", prefix + " B"];
+  try {
+    await signIn(page, "Donor");
+    await page
+      .getByRole("button", { name: "New donation", exact: true })
+      .click();
+    await page.getByLabel("Food name", { exact: true }).fill(names[0]);
+    await page
+      .getByLabel("Description", { exact: true })
+      .fill("Fictional first item");
+    await page.getByLabel("Estimated servings").fill("11");
+    await page.getByLabel("Storage and handling").fill("Demo storage");
+    await page.getByLabel("Recorded temperature / condition").fill("Demo only");
+    await page.getByLabel("Packaging condition").fill("Demo packaging");
+    await page
+      .getByLabel("Allergens (or explicitly unknown)")
+      .fill("Demo allergens");
+    await page
+      .getByLabel("Private pickup address")
+      .fill("Fictional group pickup");
+    await page.getByRole("button", { name: "Add another food item" }).click();
+    const item = page
+      .locator("section")
+      .filter({
+        has: page.getByRole("heading", { name: "Food item 2", exact: true }),
+      });
+    await item.getByLabel("Food name 2").fill(names[1]);
+    await item
+      .getByLabel("Description", { exact: true })
+      .fill("Fictional second item");
+    await item.getByLabel("Estimated servings").fill("17");
+    await item.getByLabel("Storage and handling").fill("Demo storage");
+    await item.getByLabel("Recorded temperature / condition").fill("Demo only");
+    await item.getByLabel("Packaging condition").fill("Demo packaging");
+    await item
+      .getByLabel("Allergens (or explicitly unknown)")
+      .fill("Demo allergens");
+    const firstDeadline = await page
+      .getByLabel("Declared consumption deadline")
+      .first()
+      .inputValue();
+    const secondDate = new Date(new Date(firstDeadline).getTime() + 60 * 60000);
+    const secondLocal = new Date(
+      secondDate.getTime() - secondDate.getTimezoneOffset() * 60000,
+    )
+      .toISOString()
+      .slice(0, 16);
+    await item.getByLabel("Declared consumption deadline").fill(secondLocal);
+    await page.getByRole("checkbox", { name: /I declare/ }).check();
+    await page.getByRole("button", { name: "Publish 2 food items" }).click();
+    await expect(
+      page.getByRole("heading", { name: names[0], exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: names[1], exact: true }),
+    ).toBeVisible();
+    const list = await db.donation.findMany({
+      where: { name: { in: names } },
+      orderBy: { name: "asc" },
+    });
+    expect(list).toHaveLength(2);
+    expect(list[0].groupId).toBeTruthy();
+    expect(list[0].groupId).toEqual(list[1].groupId);
+    expect(list.map((x) => x.total)).toEqual([11, 17]);
+    expect(+list[1].consumeBy).toBeGreaterThan(+list[0].consumeBy);
+  } finally {
+    await db.donation.deleteMany({ where: { name: { in: names } } });
   }
 });

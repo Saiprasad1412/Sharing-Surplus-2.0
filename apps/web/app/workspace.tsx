@@ -281,38 +281,65 @@ function DonationForm({
   initial?: Donation;
 }) {
   const [photo, SetPhoto] = useState<string | null | undefined>(undefined);
+  const [extraItems, setExtraItems] = useState<string[]>([]);
   const submit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
     const draft =
       (e.nativeEvent as SubmitEvent).submitter?.getAttribute("value") ===
       "draft";
+    const primary = {
+      name: val(f, "name"),
+      description: val(f, "description"),
+      category: val(f, "category"),
+      dietary: val(f, "dietary"),
+      total: Number(f.get("total")),
+      preparedAt: iso(f, "preparedAt"),
+      pickupFrom: iso(f, "pickupFrom"),
+      pickupUntil: iso(f, "pickupUntil"),
+      consumeBy: iso(f, "consumeBy"),
+      storage: val(f, "storage"),
+      temperature: val(f, "temperature"),
+      packaging: val(f, "packaging"),
+      allergens: val(f, "allergens"),
+      batch: val(f, "batch"),
+      location: val(f, "location"),
+      city: val(f, "city"),
+      area: val(f, "area"),
+      photo,
+      approxLat: val(f, "approxLat") ? Number(f.get("approxLat")) : null,
+      approxLng: val(f, "approxLng") ? Number(f.get("approxLng")) : null,
+      declaration: f.get("declaration") === "on",
+      draft,
+    };
+    const items = [
+      primary,
+      ...extraItems.map((id) => ({
+        ...primary,
+        photo: undefined,
+        name: val(f, id + "-name"),
+        description: val(f, id + "-description"),
+        category: val(f, id + "-category"),
+        dietary: val(f, id + "-dietary"),
+        total: Number(f.get(id + "-total")),
+        preparedAt: iso(f, id + "-preparedAt"),
+        pickupFrom: iso(f, id + "-pickupFrom"),
+        pickupUntil: iso(f, id + "-pickupUntil"),
+        consumeBy: iso(f, id + "-consumeBy"),
+        storage: val(f, id + "-storage"),
+        temperature: val(f, id + "-temperature"),
+        packaging: val(f, id + "-packaging"),
+        allergens: val(f, id + "-allergens"),
+        batch: val(f, id + "-batch"),
+      })),
+    ];
     const ok = await run(
-      initial ? "donations/" + initial.id + "/edit" : "donations",
-      {
-        name: val(f, "name"),
-        description: val(f, "description"),
-        category: val(f, "category"),
-        dietary: val(f, "dietary"),
-        total: Number(f.get("total")),
-        preparedAt: iso(f, "preparedAt"),
-        pickupFrom: iso(f, "pickupFrom"),
-        pickupUntil: iso(f, "pickupUntil"),
-        consumeBy: iso(f, "consumeBy"),
-        storage: val(f, "storage"),
-        temperature: val(f, "temperature"),
-        packaging: val(f, "packaging"),
-        allergens: val(f, "allergens"),
-        batch: val(f, "batch"),
-        location: val(f, "location"),
-        city: val(f, "city"),
-        area: val(f, "area"),
-        photo,
-        approxLat: val(f, "approxLat") ? Number(f.get("approxLat")) : null,
-        approxLng: val(f, "approxLng") ? Number(f.get("approxLng")) : null,
-        declaration: f.get("declaration") === "on",
-        draft,
-      },
+      initial
+        ? "donations/" + initial.id + "/edit"
+        : extraItems.length
+          ? "donations/group"
+          : "donations",
+      extraItems.length ? { items } : primary,
     );
     if (ok) onSuccess();
   };
@@ -325,8 +352,9 @@ function DonationForm({
         <div>
           <h2>{initial ? "Review food details" : "Food details"}</h2>
           <p>
-            Only unused and eligible surplus food. Each listing tracks a single
-            food category.
+            Only unused and eligible surplus food. Add food items with
+            independent portions, handling and expiry; each can be reserved
+            separately.
           </p>
         </div>
       </div>
@@ -457,6 +485,93 @@ function DonationForm({
           required={false}
         />
       </div>
+      {!initial &&
+        extraItems.map((id, index) => (
+          <section key={id} className="panel form-stack">
+            <div className="panel-head">
+              <h3>Food item {index + 2}</h3>
+              <Button
+                kind="outline"
+                onClick={() =>
+                  setExtraItems((items) => items.filter((i) => i !== id))
+                }
+              >
+                Remove item
+              </Button>
+            </div>
+            <Field label={"Food name " + (index + 2)} name={id + "-name"} />
+            <Field label="Description" name={id + "-description"} />
+            <div className="form-row three">
+              <Field label="Food category" name={id + "-category"}>
+                <Select name={id + "-category"} options={categories} />
+              </Field>
+              <Field label="Dietary classification" name={id + "-dietary"}>
+                <Select name={id + "-dietary"} options={diets} />
+              </Field>
+              <Field
+                label="Estimated servings"
+                name={id + "-total"}
+                type="number"
+                min={1}
+                max={10000}
+              />
+            </div>
+            <div className="form-row">
+              <Field
+                label="Prepared at"
+                name={id + "-preparedAt"}
+                type="datetime-local"
+                defaultValue={localTime(-1)}
+              />
+              <Field
+                label="Pickup opens"
+                name={id + "-pickupFrom"}
+                type="datetime-local"
+                defaultValue={localTime(0)}
+              />
+              <Field
+                label="Pickup deadline"
+                name={id + "-pickupUntil"}
+                type="datetime-local"
+                defaultValue={localTime(2)}
+              />
+              <Field
+                label="Declared consumption deadline"
+                name={id + "-consumeBy"}
+                type="datetime-local"
+                defaultValue={localTime(3)}
+              />
+            </div>
+            <div className="form-row">
+              <Field label="Storage and handling" name={id + "-storage"} />
+              <Field
+                label="Recorded temperature / condition"
+                name={id + "-temperature"}
+              />
+              <Field label="Packaging condition" name={id + "-packaging"} />
+              <Field
+                label="Allergens (or explicitly unknown)"
+                name={id + "-allergens"}
+              />
+              <Field
+                label="Batch number"
+                name={id + "-batch"}
+                required={false}
+              />
+            </div>
+          </section>
+        ))}
+      {!initial && (
+        <Button
+          kind="outline"
+          disabled={extraItems.length >= 7}
+          onClick={() =>
+            setExtraItems((items) => [...items, crypto.randomUUID()])
+          }
+        >
+          <Plus size={16} /> Add another food item
+        </Button>
+      )}
       <hr />
       <h3>Collection location</h3>
       <div className="form-row">
@@ -483,9 +598,9 @@ function DonationForm({
       <label className="checkbox-row">
         <input type="checkbox" name="declaration" required />
         <span>
-          I declare this is unused, unserved surplus food, and the declared
-          handling information is accurate. I understand this is not a safety
-          certification.
+          I declare all listed items are unused, unserved surplus food, and the
+          declared handling information is accurate. I understand this is not a
+          safety certification.
         </span>
       </label>
       <div className="notice neutral">
@@ -510,7 +625,11 @@ function DonationForm({
           value="publish"
           disabled={busy}
         >
-          {busy ? "Saving..." : "Publish donation"}
+          {busy
+            ? "Saving..."
+            : extraItems.length
+              ? "Publish " + (extraItems.length + 1) + " food items"
+              : "Publish donation"}
           <ArrowRight size={17} />
         </button>
       </div>
@@ -628,6 +747,14 @@ function AllocationCard({
   busy: boolean;
 }) {
   const [messagesOpen, SetMessagesOpen] = useState(false);
+  const [code, setCode] = useState("");
+  const [challenge, setChallenge] = useState<{
+    code: string;
+    expiresAt: string;
+    qr: string;
+  } | null>(null);
+  const [codeError, setCodeError] = useState("");
+  const [codeBusy, setCodeBusy] = useState(false);
   const donor = a.donation.donorId === user.id,
     recipient = a.recipientId === user.id,
     volunteer = a.delivery?.volunteerId === user.id;
@@ -653,6 +780,27 @@ function AllocationCard({
     actions.push(["cancel", "Cancel reservation"]);
   if (recipient && ["COLLECTED", "IN_TRANSIT", "DELIVERED"].includes(a.status))
     actions.push(["reject", "Reject / report"]);
+  const issueCode = async () => {
+    setCodeBusy(true);
+    setCodeError("");
+    setChallenge(null);
+    try {
+      setChallenge(
+        await api<{ code: string; expiresAt: string; qr: string }>(
+          "allocations/" + a.id + "/custody-code",
+          { kind: a.status === "ASSIGNED" ? "PICKUP" : "DROPOFF" },
+        ),
+      );
+    } catch (e) {
+      setCodeError(e instanceof Error ? e.message : "Could not generate code.");
+    } finally {
+      setCodeBusy(false);
+    }
+  };
+  const needsCode = actions.some(
+    ([action]) => action === "collect" || action === "confirm",
+  );
+  const canIssue = volunteer && ["ASSIGNED", "DELIVERED"].includes(a.status);
   return (
     <article className="panel tracking-card">
       <div className="panel-head">
@@ -723,13 +871,79 @@ function AllocationCard({
           </span>
         </div>
       </div>
+      {canIssue && (
+        <div className="panel form-stack custody-panel">
+          <h3>
+            {a.status === "ASSIGNED"
+              ? "Pickup verification"
+              : "Delivery verification"}
+          </h3>
+          <p className="small muted">
+            Show this one-time code only to the handoff participant in person.
+            This confirms custody, not food safety.
+          </p>
+          <Button type="button" disabled={busy || codeBusy} onClick={issueCode}>
+            {challenge ? "Generate a new code" : "Generate handoff code"}
+          </Button>
+          {codeError && <Notice text={codeError} error />}
+          {challenge && (
+            <div className="custody-code">
+              <img
+                src={challenge.qr}
+                alt="QR containing the handoff code"
+                width={144}
+                height={144}
+              />
+              <div>
+                <strong data-testid="handoff-code">{challenge.code}</strong>
+                <p className="small muted">
+                  Expires {when(challenge.expiresAt)}. Enter the displayed code;
+                  do not share it remotely.
+                </p>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+      {needsCode && (
+        <div className="form-stack">
+          <label className="field">
+            <span>One-time handoff code</span>
+            <input
+              aria-label="One-time handoff code"
+              autoComplete="off"
+              value={code}
+              onChange={(e) => setCode(e.target.value.toUpperCase())}
+              maxLength={14}
+              placeholder="Code from volunteer"
+            />
+          </label>
+          <p className="small muted">
+            Confirm only after personally checking the handoff.
+          </p>
+        </div>
+      )}
       <div className="form-actions">
         {actions.map(([action, label]) => (
           <Button
             key={action}
             kind={["cancel", "reject"].includes(action) ? "outline" : "primary"}
-            disabled={busy}
-            onClick={() => run("allocations/" + a.id + "/" + action, {})}
+            disabled={
+              busy ||
+              (["collect", "confirm"].includes(action) &&
+                code.replaceAll("-", "").length !== 12)
+            }
+            onClick={async () => {
+              if (
+                await run(
+                  "allocations/" + a.id + "/" + action,
+                  ["collect", "confirm"].includes(action) ? { code } : {},
+                )
+              ) {
+                setCode("");
+                setChallenge(null);
+              }
+            }}
           >
             {label}
           </Button>
@@ -1492,6 +1706,11 @@ export function Workspace({
                     <div className="card-grid">
                       {dash.donations.map((d) => (
                         <DonationCard key={d.id} d={d}>
+                          {d.groupId && (
+                            <span className="tag">
+                              Group {d.groupId.slice(0, 8)}
+                            </span>
+                          )}
                           <span className="tag">
                             {d.status === "PUBLISHED" &&
                             new Date(d.pickupUntil) < new Date()

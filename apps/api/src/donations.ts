@@ -6,10 +6,12 @@ import {
 } from "@nestjs/common";
 import { AllocationStatus, DeliveryStatus, Prisma, User } from "@prisma/client";
 import { z } from "zod";
+import { randomUUID } from "node:crypto";
 import { db, demo } from "./db";
 import { parse, requireRole, verified } from "./auth";
 import { approximateLocation, haversine } from "./geo";
 import { storePhoto } from "./photos";
+import { generateCustody, verifyCustody } from "./custody";
 const clean = (min: number, max: number) => z.string().trim().min(min).max(max);
 const date = z.iso.datetime({ offset: true }).transform((v) => new Date(v));
 const donationSchema = z.object({
@@ -38,6 +40,7 @@ const donationSchema = z.object({
 });
 export const publicDonationSelect = {
   id: true,
+  groupId: true,
   name: true,
   description: true,
   category: true,
@@ -93,6 +96,63 @@ export async function createDonation(u: User, body: unknown) {
       available: data.total,
       status: draft ? "DRAFT" : "PUBLISHED",
     },
+  });
+}
+export async function createDonationGroup(u: User, body: unknown) {
+  requireRole(u, "INDIVIDUAL_DONOR", "BUSINESS_DONOR");
+  if (!demo) verified(u);
+  const { items } = parse(
+    z.object({ items: z.array(donationSchema).min(2).max(8) }),
+    body,
+  );
+  const first = items[0];
+  if (
+    items.some(
+      (item) =>
+        item.city !== first.city ||
+        item.area !== first.area ||
+        item.location !== first.location ||
+        item.draft !== first.draft ||
+        item.approxLat !== first.approxLat ||
+        item.approxLng !== first.approxLng,
+    )
+  )
+    throw new BadRequestException(
+      "Group items must share the same pickup address and publication status.",
+    );
+  const groupId = randomUUID();
+  const rows = await Promise.all(
+    items.map(async (item) => {
+      const { draft, approxLat, approxLng, photo, ...rest } = item;
+      if (!draft) checkTimes(rest);
+      const photoKey = await storePhoto(photo);
+      return {
+        ...rest,
+        ...approximateLocation(approxLat, approxLng),
+        ...(photoKey === undefined ? {} : { photoKey }),
+        groupId,
+        donorId: u.id,
+        available: rest.total,
+        status: draft ? ("DRAFT" as const) : ("PUBLISHED" as const),
+      };
+    }),
+  );
+  return db.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "User" WHERE id=${u.id} FOR UPDATE`;
+    const owner = await tx.user.findUniqueOrThrow({ where: { id: u.id } });
+    if (owner.suspended || (!demo && owner.verification !== "VERIFIED"))
+      throw new ForbiddenException("Donor no longer eligible.");
+    const created = await tx.donation.createManyAndReturn({
+      data: rows,
+      select: {
+        id: true,
+        name: true,
+        total: true,
+        groupId: true,
+        consumeBy: true,
+      },
+    });
+    return { groupId, items: created };
   });
 }
 export async function publish(u: User, id: string) {
@@ -363,10 +423,16 @@ export async function assign(u: User, id: string) {
     return { ok: true };
   });
 }
-export async function transition(u: User, id: string, action: string) {
+export async function transition(
+  u: User,
+  id: string,
+  action: string,
+  body: unknown,
+) {
   const t = transitions[action];
   if (!t) throw new BadRequestException("Unknown action.");
-  return db.$transaction(async (tx) => {
+  const result = await db.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "Allocation" WHERE id=${id} FOR UPDATE`;
     const a = await tx.allocation.findUnique({
       where: { id },
       include: { donation: true, delivery: true },
@@ -406,6 +472,16 @@ export async function transition(u: User, id: string, action: string) {
       throw new ConflictException(
         "Food consumption deadline passed. Report an incident or reject instead.",
       );
+    if (action === "collect" || action === "confirm") {
+      const valid = await verifyCustody(
+        tx,
+        id,
+        action === "collect" ? "PICKUP" : "DROPOFF",
+        body,
+        now,
+      );
+      if (!valid) return { invalid: true as const };
+    }
     const x = await tx.allocation.updateMany({
       where: { id, status: { in: t.from } },
       data: { status: t.to },
@@ -447,7 +523,13 @@ export async function transition(u: User, id: string, action: string) {
       });
     return { ok: true, status: t.to };
   });
+  if ("invalid" in result)
+    throw new ConflictException(
+      "Code invalid, expired or exhausted. Ask the volunteer for a new code.",
+    );
+  return result;
 }
+export { generateCustody };
 export function matchScore(input: {
   city: string;
   dietary: string;
@@ -513,6 +595,7 @@ export async function duplicateDraft(u: User, id: string) {
   return db.donation.create({
     data: {
       ...rest,
+      groupId: null,
       available: x.total,
       status: "DRAFT",
       preparedAt: new Date(now),

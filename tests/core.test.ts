@@ -371,7 +371,55 @@ test("live PostgreSQL lifecycle, concurrent split reservations, isolation and au
         assert.equal(
           (await req("allocations/" + allocationId + "/collect", {}, donor))
             .status,
+          409,
+        );
+        assert.equal(
+          (
+            await req(
+              "allocations/" + allocationId + "/custody-code",
+              { kind: "PICKUP" },
+              donor,
+            )
+          ).status,
+          403,
+        );
+        const pickup = await req(
+          "allocations/" + allocationId + "/custody-code",
+          { kind: "PICKUP" },
+          volunteer,
+        );
+        assert.equal(pickup.status, 201);
+        assert.match(pickup.data.code, /^[A-F0-9]{12}$/);
+        assert.match(pickup.data.qr, /^data:image\/png;base64,/);
+        assert.equal(
+          (
+            await req(
+              "allocations/" + allocationId + "/collect",
+              { code: "000000000000" },
+              donor,
+            )
+          ).status,
+          409,
+        );
+        assert.equal(
+          (
+            await req(
+              "allocations/" + allocationId + "/collect",
+              { code: pickup.data.code },
+              donor,
+            )
+          ).status,
           201,
+        );
+        assert.equal(
+          (
+            await req(
+              "allocations/" + allocationId + "/collect",
+              { code: pickup.data.code },
+              donor,
+            )
+          ).status,
+          409,
         );
         assert.equal(
           (await req("allocations/" + allocationId + "/transit", {}, volunteer))
@@ -383,8 +431,30 @@ test("live PostgreSQL lifecycle, concurrent split reservations, isolation and au
             .status,
           201,
         );
+        const dropoff = await req(
+          "allocations/" + allocationId + "/custody-code",
+          { kind: "DROPOFF" },
+          volunteer,
+        );
+        assert.equal(dropoff.status, 201);
         assert.equal(
-          (await req("allocations/" + allocationId + "/confirm", {}, a)).status,
+          (
+            await req(
+              "allocations/" + allocationId + "/confirm",
+              { code: pickup.data.code },
+              a,
+            )
+          ).status,
+          409,
+        );
+        assert.equal(
+          (
+            await req(
+              "allocations/" + allocationId + "/confirm",
+              { code: dropoff.data.code },
+              a,
+            )
+          ).status,
           201,
         );
         assert.equal(
@@ -434,6 +504,129 @@ test("live PostgreSQL lifecycle, concurrent split reservations, isolation and au
             })
           ).text(),
           /Allocation ID,Servings/,
+        );
+      },
+    );
+    await t.test(
+      "transactional food group, per-item expiry and verified distribution ledger",
+      async () => {
+        const items = [
+          { ...makeDonation("group-expiring", 10), batch: "A-TEST" },
+          { ...makeDonation("group-fresh", 20), batch: "B-TEST" },
+        ];
+        const bad = await req(
+          "donations/group",
+          {
+            items: [items[0], { ...items[1], consumeBy: items[1].pickupFrom }],
+          },
+          donor,
+        );
+        assert.equal(bad.status, 400);
+        assert.equal(
+          await db.donation.count({
+            where: { name: { in: items.map((x) => x.name) } },
+          }),
+          0,
+        );
+        const g = await req("donations/group", { items }, donor);
+        assert.equal(g.status, 201);
+        const group = await db.donation.findMany({
+          where: { groupId: g.data.groupId },
+          orderBy: { name: "asc" },
+        });
+        assert.equal(group.length, 2);
+        assert.equal(group[0].total, 10);
+        assert.equal(group[1].total, 20);
+        const expired = await req(
+          "donations/" + group[0].id + "/reserve",
+          { quantity: 5, requestKey: randomUUID() },
+          a,
+        );
+        const fresh = await req(
+          "donations/" + group[1].id + "/reserve",
+          { quantity: 7, requestKey: randomUUID() },
+          a,
+        );
+        assert.equal(expired.status, 201);
+        assert.equal(fresh.status, 201);
+        await db.donation.update({
+          where: { id: group[0].id },
+          data: {
+            pickupUntil: new Date(Date.now() - 1000),
+            consumeBy: new Date(Date.now() - 500),
+          },
+        });
+        assert.equal(
+          (
+            await req(
+              "allocations/" + expired.data.id + "/assign",
+              {},
+              volunteer,
+            )
+          ).status,
+          409,
+        );
+        assert.equal(
+          (await req("allocations/" + expired.data.id + "/cancel", {}, a))
+            .status,
+          201,
+        );
+        const route = "allocations/" + fresh.data.id + "/";
+        assert.equal((await req(route + "assign", {}, volunteer)).status, 201);
+        let c = await req(
+          route + "custody-code",
+          { kind: "PICKUP" },
+          volunteer,
+        );
+        assert.equal(c.status, 201);
+        await db.custodyChallenge.update({
+          where: {
+            allocationId_kind: { allocationId: fresh.data.id, kind: "PICKUP" },
+          },
+          data: { expiresAt: new Date(Date.now() - 1) },
+        });
+        assert.equal(
+          (await req(route + "collect", { code: c.data.code }, donor)).status,
+          409,
+        );
+        c = await req(route + "custody-code", { kind: "PICKUP" }, volunteer);
+        assert.equal(c.status, 201);
+        const attempts = await Promise.all([
+          req(route + "collect", { code: c.data.code }, donor),
+          req(route + "collect", { code: c.data.code }, donor),
+        ]);
+        assert.equal(attempts.filter((x) => x.status === 201).length, 1);
+        assert.equal(attempts.filter((x) => x.status === 409).length, 1);
+        assert.equal((await req(route + "transit", {}, volunteer)).status, 201);
+        assert.equal((await req(route + "arrive", {}, volunteer)).status, 201);
+        const d = await req(
+          route + "custody-code",
+          { kind: "DROPOFF" },
+          volunteer,
+        );
+        assert.equal(d.status, 201);
+        assert.equal(
+          (await req(route + "confirm", { code: d.data.code }, a)).status,
+          201,
+        );
+        const csv = await (
+          await fetch(host + "admin/report.csv", {
+            headers: { Cookie: admin.cookie },
+          })
+        ).text();
+        const rows = csv.split("\r\n");
+        assert.match(
+          rows.find((row) => row.includes(expired.data.id)) ?? "",
+          /"CANCELLED".*?"A-TEST".*?"0",""$/,
+        );
+        assert.match(
+          rows.find((row) => row.includes(fresh.data.id)) ?? "",
+          /"COMPLETED".*?"B-TEST".*?"7","[^"]+"$/,
+        );
+        assert.equal(
+          (await db.donation.findUniqueOrThrow({ where: { id: group[1].id } }))
+            .available,
+          13,
         );
       },
     );

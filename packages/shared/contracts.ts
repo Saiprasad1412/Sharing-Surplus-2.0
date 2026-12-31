@@ -16,6 +16,7 @@ export type User = {
 };
 export type Donation = {
   id: string;
+  groupId?: string | null;
   name: string;
   description: string;
   category: string;
