@@ -108,12 +108,25 @@ test("donor → recipient → volunteer → verified completion using browser", 
       timeout: 30000,
     });
     await expect(donor.getByAltText("Food photo: " + prefix)).toBeVisible();
-    await signIn(rec, "Recipient A");
-    await rec
-      .locator(".sidebar")
-      .getByRole("button", { name: "Find food", exact: true })
-      .click();
-    await rec.getByPlaceholder("Search available food").fill(prefix);
+    await rec.goto(base + "/discover");
+    await rec.getByPlaceholder("Search food...").fill(prefix);
+    const publicCard = rec
+      .locator(".donation-card")
+      .filter({ hasText: prefix });
+    await expect(publicCard).toBeVisible();
+    await publicCard.getByRole("link", { name: "Reserve food" }).click();
+    await rec.getByRole("button", { name: "Recipient A", exact: true }).click();
+    await rec.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect(
+      rec.getByRole("heading", {
+        name: "Discover eligible food",
+        exact: true,
+        level: 1,
+      }),
+    ).toBeVisible();
+    await expect(
+      rec.getByText("Selected from discovery.", { exact: false }),
+    ).toBeVisible();
     const card = rec.locator(".donation-card").filter({ hasText: prefix });
     await expect(card).toBeVisible();
     await expect(card).toContainText("5 of 5 servings available");
@@ -123,9 +136,17 @@ test("donor → recipient → volunteer → verified completion using browser", 
       .fill("Fictional QA delivery address");
     await card.getByRole("button", { name: "Reserve" }).click();
     await expect(
-      rec.getByText("Saved successfully.", { exact: true }),
+      rec.getByText("Saved successfully. Reservation confirmed.", {
+        exact: false,
+      }),
     ).toContainText("Saved");
-    await rec.getByRole("button", { name: "Delivery tracking" }).click();
+    await expect(
+      rec.getByRole("heading", {
+        name: "Delivery tracking",
+        exact: true,
+        level: 1,
+      }),
+    ).toBeVisible();
     await expect(rec.getByRole("heading", { name: prefix })).toBeVisible();
     await rec
       .locator(".tracking-card")
@@ -145,9 +166,15 @@ test("donor → recipient → volunteer → verified completion using browser", 
     await expect(job).toBeVisible();
     await job.getByRole("button", { name: "Accept pickup" }).click();
     await expect(
-      vol.getByText("Saved successfully.", { exact: true }),
+      vol.getByText("Saved successfully. Pickup assigned.", { exact: false }),
     ).toContainText("Saved");
-    await vol.getByRole("button", { name: "My deliveries" }).click();
+    await expect(
+      vol.getByRole("heading", {
+        name: "Delivery tracking",
+        exact: true,
+        level: 1,
+      }),
+    ).toBeVisible();
     const vtrack = vol.locator(".tracking-card").filter({ hasText: prefix });
     const directions = vtrack.getByRole("link", {
       name: "Get pickup directions",
@@ -216,7 +243,13 @@ test("donor → recipient → volunteer → verified completion using browser", 
       track.getByText("Fictional QA delivery address", { exact: false }),
     ).toHaveCount(0);
     await rec.reload();
-    await expect(rec.getByRole("heading", { name: /Welcome/ })).toBeVisible();
+    await expect(
+      rec.getByRole("heading", {
+        name: "Delivery tracking",
+        exact: true,
+        level: 1,
+      }),
+    ).toBeVisible();
     await rec.getByRole("button", { name: "Delivery tracking" }).click();
     await expect(
       rec.locator(".tracking-card").filter({ hasText: prefix }).locator(".tag"),

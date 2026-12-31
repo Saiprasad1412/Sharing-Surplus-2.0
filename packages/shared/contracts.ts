@@ -79,6 +79,7 @@ export type Allocation = {
 };
 export type PickupJob = {
   id: string;
+  distanceKm?: number | null;
   quantity: number;
   status: string;
   donation: Donation;

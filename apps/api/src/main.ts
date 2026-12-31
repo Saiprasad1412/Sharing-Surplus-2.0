@@ -511,7 +511,7 @@ class ApiController {
         take: 100,
         orderBy: { createdAt: "desc" },
       }),
-      u.role === "VOLUNTEER" && u.verification === "VERIFIED"
+      u.role === "VOLUNTEER" && u.verification === "VERIFIED" && u.available
         ? db.allocation.findMany({
             where: {
               status: "RESERVED",
@@ -528,7 +528,13 @@ class ApiController {
               id: true,
               quantity: true,
               status: true,
-              donation: { select: publicDonationSelect },
+              donation: {
+                select: {
+                  ...publicDonationSelect,
+                  approxLat: true,
+                  approxLng: true,
+                },
+              },
               recipient: { select: { city: true, area: true } },
             },
             take: 100,
@@ -576,7 +582,27 @@ class ApiController {
       user: safeUser(u),
       donations,
       allocations,
-      jobs,
+      jobs: allocations.some(
+        (a) =>
+          a.delivery?.volunteerId === u.id &&
+          ["ASSIGNED", "COLLECTED", "IN_TRANSIT", "DELIVERED"].includes(
+            a.status,
+          ),
+      )
+        ? []
+        : jobs
+            .map((j) => {
+              const distanceKm = haversine(u, j.donation);
+              const {
+                approxLat: _lat,
+                approxLng: _lng,
+                ...donation
+              } = j.donation;
+              return { ...j, donation, distanceKm };
+            })
+            .filter(
+              (j) => j.distanceKm === null || j.distanceKm <= u.serviceRadiusKm,
+            ),
       requests,
       notifications,
       users: users.map(safeUser),

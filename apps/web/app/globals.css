@@ -10,7 +10,8 @@
   --surface: #fffefa;
   --surface-2: #f1f3e9;
   --ink: #172d23;
-  --muted: #63756a;
+  --muted: #53665b;
+  --accent-ink: #42643b;
   --line: #dee4d8;
   --primary: #205d42;
   --primary-hover: #174932;
@@ -26,6 +27,7 @@
   --surface-2: #213329;
   --ink: #edf4e8;
   --muted: #a6b8aa;
+  --accent-ink: #acd58d;
   --line: #35483a;
   --primary: #397d55;
   --primary-hover: #478c61;
@@ -156,7 +158,7 @@ svg {
   border-radius: 10px;
 }
 .brand-accent {
-  color: #679456;
+  color: var(--accent-ink);
 }
 .brand small {
   display: block;
@@ -175,7 +177,7 @@ svg {
 }
 .public-links a:hover,
 .signin:hover {
-  color: #679456;
+  color: var(--accent-ink);
 }
 .nav-actions {
   display: flex;
@@ -260,7 +262,7 @@ svg {
   letter-spacing: 0.13em;
   font-size: 10px;
   font-weight: 750;
-  color: #5f884d;
+  color: var(--accent-ink);
   line-height: 1.5;
 }
 .dot {
@@ -282,7 +284,7 @@ svg {
 .auth-story h1 em {
   font-family: Georgia, serif;
   font-weight: 500;
-  color: #79a252;
+  color: var(--accent-ink);
   letter-spacing: -0.05em;
 }
 .hero p {
@@ -307,7 +309,7 @@ svg {
   font-size: 12px;
 }
 .hero-proof svg {
-  color: #5f884d;
+  color: var(--accent-ink);
 }
 .hero-photo {
   margin: 0;
@@ -484,7 +486,7 @@ svg {
   display: grid;
   place-items: center;
   background: var(--surface-2);
-  color: #679456;
+  color: var(--accent-ink);
   border: 1px solid var(--line);
   border-radius: 14px;
 }
@@ -504,7 +506,7 @@ svg {
   gap: 9px;
 }
 .role-grid article > svg {
-  color: #679456;
+  color: var(--accent-ink);
   margin-bottom: 8px;
 }
 .role-grid article a {
@@ -512,7 +514,7 @@ svg {
   justify-content: space-between;
   align-items: center;
   margin-top: auto;
-  color: #508447;
+  color: var(--accent-ink);
   font-weight: 650;
   font-size: 13px;
 }
@@ -578,7 +580,7 @@ details p {
   font-size: 12px;
   display: flex;
   gap: 6px;
-  color: #58884d;
+  color: var(--accent-ink);
 }
 .coverage {
   display: grid;
@@ -729,7 +731,7 @@ footer {
 }
 .index-number {
   font-size: 11px;
-  color: #679456;
+  color: var(--accent-ink);
   letter-spacing: 0.08em;
   font-weight: 750;
 }
@@ -803,7 +805,7 @@ footer {
   gap: 9px;
 }
 .empty > svg {
-  color: #679456;
+  color: var(--accent-ink);
 }
 .empty .btn {
   margin-top: 8px;
@@ -939,7 +941,7 @@ input:disabled {
   margin: 17px 0 !important;
 }
 .auth-switch a {
-  color: #679456;
+  color: var(--accent-ink);
   font-weight: 700;
 }
 .demo-box {
@@ -965,7 +967,7 @@ input:disabled {
   color: var(--ink);
 }
 .demo-buttons button:hover {
-  border-color: #679456;
+  border-color: var(--accent-ink);
 }
 .form-row {
   display: grid;
@@ -1257,7 +1259,7 @@ input:disabled {
   border: 0;
   background: transparent;
   font-weight: 650;
-  color: #679456;
+  color: var(--accent-ink);
   font-size: 13px;
 }
 .workspace .panel {
@@ -1991,4 +1993,154 @@ input:disabled {
   }
 }
 
-.custody-panel{margin:1rem 0;padding:1rem;gap:.65rem}.custody-code{display:flex;align-items:center;gap:1rem;flex-wrap:wrap}.custody-code img{border-radius:10px;background:white;padding:6px}.custody-code strong{font-family:ui-monospace,monospace;letter-spacing:.12em;font-size:1.15rem;overflow-wrap:anywhere}
+.custody-panel {
+  margin: 1rem 0;
+  padding: 1rem;
+  gap: 0.65rem;
+}
+.custody-code {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+.custody-code img {
+  border-radius: 10px;
+  background: white;
+  padding: 6px;
+}
+.custody-code strong {
+  font-family: ui-monospace, monospace;
+  letter-spacing: 0.12em;
+  font-size: 1.15rem;
+  overflow-wrap: anywhere;
+}
+
+/* Final journey refinement: clear next action, legible dense tracking, accessible touch targets. */
+.next-action-panel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  border-left: 4px solid var(--primary);
+  padding: 20px;
+  margin: 0 0 20px;
+}
+.next-action-panel h2,
+.next-action-panel h3 {
+  margin: 0.25rem 0 0.15rem;
+}
+.next-action-panel p {
+  margin: 0;
+  color: var(--muted);
+}
+.handoff-next {
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--primary);
+  padding: 12px 14px;
+  background: var(--surface-2);
+  border-radius: 10px;
+}
+.handoff-next p {
+  margin: 4px 0 0;
+  font-weight: 620;
+  font-size: 0.94rem;
+  line-height: 1.45;
+}
+.step-time {
+  font-size: 10px;
+  color: var(--muted);
+  text-align: center;
+  display: block;
+  max-width: 90px;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+}
+.pickup-directions {
+  margin-top: 0.55rem;
+}
+.pickup-directions small {
+  line-height: 1.4;
+  display: block;
+}
+.qr-scanner {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px;
+  background: var(--surface-2);
+}
+.qr-scanner .form-actions {
+  align-items: flex-start;
+  gap: 10px;
+}
+.qr-scanner input[type="file"] {
+  max-width: 100%;
+}
+.workspace-overlay {
+  display: none;
+}
+:where(button, a, input, select, textarea):focus-visible {
+  outline: 3px solid var(--primary);
+  outline-offset: 3px;
+}
+:root[data-theme="dark"] .btn.primary {
+  background: #286244;
+  color: #fff;
+}
+:root[data-theme="dark"] .btn.primary:hover {
+  background: #347653;
+  color: #fff;
+}
+@media (max-width: 900px) {
+  .next-action-panel {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .step-time {
+    font-size: 9px;
+  }
+  .workspace-overlay {
+    display: block;
+    position: fixed;
+    inset: 0;
+    border: 0;
+    background: #101d15a6;
+    z-index: 19;
+  }
+  .sidebar.mobile-open {
+    z-index: 20;
+  }
+  .workspace-menu {
+    z-index: 21;
+  }
+  .tracking-card .form-actions .btn {
+    min-height: 44px;
+  }
+}
+@media (max-width: 500px) {
+  .qr-scanner .form-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .qr-scanner .field {
+    min-width: 0;
+  }
+  .next-action-panel .btn {
+    width: 100%;
+  }
+  .timeline {
+    gap: 3px;
+  }
+  .step-time {
+    overflow-wrap: anywhere;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

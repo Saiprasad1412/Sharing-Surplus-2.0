@@ -22,7 +22,7 @@ Suggested demo:
 
 1. Sign in as donor, publish a fictional 100-serving listing with valid collection window and declarations.
 2. Recipient A reserves 40, B 35, C 25. Remaining becomes zero.
-3. Volunteer accepts one pickup. Donor confirms collection. Volunteer starts transit and marks arrival. Recipient confirms.
+3. Volunteer accepts one pickup and opens donor directions. Volunteer generates a one-time QR/code; donor scans or enters it and confirms collection. Volunteer opens recipient directions, starts transit and marks arrival; recipient scans a new delivery QR/code, verifies actual received servings and confirms.
 4. Check contribution counts, delivery timeline, messages and downloadable CSV acknowledgement. Repeat with other allocations.
 5. Coordinator reviews new pending accounts and incident reports.
 
@@ -38,7 +38,7 @@ npm run e2e
 npm run build
 ```
 
-Unit and integration tests create and remove isolated fictional QA records; browser test uses demo accounts temporarily, then clears its own listing and related updates. See docs/FEATURES.md and docs/TESTING.md.
+Unit and integration tests create and remove isolated fictional QA records; browser test uses demo accounts temporarily, then clears its own listing and related updates. See docs/FEATURES.md and docs/TESTING.md. Final local demo review: docs/FINAL-REVIEW.md. Review-only deployment plan: docs/DEPLOYMENT-PLAN.md.
 
 ## Architecture and safety
 

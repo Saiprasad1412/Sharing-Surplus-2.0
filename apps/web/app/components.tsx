@@ -578,7 +578,14 @@ function Home({ user }: { user: User | null }) {
                 {user ? "Open workspace" : "Donate food"}{" "}
                 <ArrowRight size={19} />
               </Go>
-              <Go href="/discover" kind="outline">
+              <Go
+                href={
+                  user?.role === "RECIPIENT"
+                    ? "/workspace/discover"
+                    : "/discover"
+                }
+                kind="outline"
+              >
                 Find food <ArrowUpRight size={18} />
               </Go>
             </div>
@@ -833,8 +840,8 @@ function Discovery() {
         <div className="card-grid">
           {filtered.map((d) => (
             <DonationCard key={d.id} d={d}>
-              <Go href="/workspace" kind="outline">
-                Reserve in workspace <ArrowRight size={16} />
+              <Go href={"/workspace/discover/" + d.id} kind="outline">
+                Reserve food <ArrowRight size={16} />
               </Go>
             </DonationCard>
           ))}
@@ -1202,9 +1209,11 @@ function AuthPage({
   signup,
   initialRole,
   onUser,
+  reservationPath,
 }: {
   signup: boolean;
   initialRole?: string;
+  reservationPath?: string;
   onUser: (u: User) => void;
 }) {
   const router = useRouter();
@@ -1247,7 +1256,11 @@ function AuthPage({
       } else {
         const u = await api<User>("auth/login", { email, password });
         onUser(u);
-        router.push("/workspace");
+        router.push(
+          u.role === "RECIPIENT" && reservationPath
+            ? reservationPath
+            : "/workspace",
+        );
       }
     } catch (e: unknown) {
       E(errorText(e));
@@ -1302,6 +1315,9 @@ function AuthPage({
             ? "Choose the role that fits you."
             : "Access your Sharing Surplus workspace."}
         </p>
+        {reservationPath && (
+          <Notice text="Sign in as a verified recipient organization to reserve the selected food." />
+        )}
         {error && <Notice error text={error} />}
         {msg && <Notice text={msg} />}
         <form onSubmit={submit} className="form-stack">
@@ -1396,6 +1412,12 @@ export function SurplusApp({ path }: { path: string[] }) {
     [ready, R] = useState(false);
   const router = useRouter();
   const page = path[0] ?? "home";
+  const reservationPath =
+    page === "workspace" &&
+    path[1] === "discover" &&
+    (!path[2] || /^[0-9a-f-]{36}$/i.test(path[2]))
+      ? "/" + path.join("/")
+      : undefined;
   useEffect(() => {
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.register("/sw.js").catch(() => {});
@@ -1423,6 +1445,26 @@ export function SurplusApp({ path }: { path: string[] }) {
   if (page === "workspace" && ready && user)
     return (
       <Workspace
+        key={path.join("/")}
+        initialListingId={reservationPath ? path[2] : undefined}
+        initialTab={
+          [
+            "overview",
+            "tracking",
+            "notifications",
+            "incidents",
+            "profile",
+            ...(user.role.endsWith("DONOR")
+              ? ["create", "donations"]
+              : user.role === "RECIPIENT"
+                ? ["discover", "requests"]
+                : user.role === "VOLUNTEER"
+                  ? ["jobs"]
+                  : ["donations", "verify", "audit"]),
+          ].includes(path[1] ?? "")
+            ? path[1]
+            : "overview"
+        }
         user={user}
         onUser={U}
         logout={logout}
@@ -1450,6 +1492,7 @@ export function SurplusApp({ path }: { path: string[] }) {
         <AuthPage
           signup={page === "register"}
           initialRole={path[1]}
+          reservationPath={reservationPath}
           onUser={U}
         />
       ) : (

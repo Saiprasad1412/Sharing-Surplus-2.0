@@ -17,6 +17,7 @@
     "lint": "eslint apps packages tests scripts --max-warnings=0"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.13.0",
     "@playwright/test": "^1.56.1",
     "@types/node": "^20.19.0",
     "concurrently": "^9.2.1",

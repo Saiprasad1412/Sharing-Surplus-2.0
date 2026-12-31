@@ -298,7 +298,7 @@ function FoodConditionFields({
     : undefined;
   return (
     <div className="form-stack">
-      <div className="form-row">
+      <div className="form-row three">
         <Field label="Food category" name={n("category")}>
           <select
             name={n("category")}
@@ -495,9 +495,8 @@ function DonationForm({
         <div>
           <h2>{initial ? "Review food details" : "Food details"}</h2>
           <p>
-            Only unused and eligible surplus food. Add food items with
-            independent portions, handling and expiry; each can be reserved
-            separately.
+            Share only unused surplus food. Add multiple items with separate
+            portions and availability times.
           </p>
         </div>
       </div>
@@ -512,7 +511,7 @@ function DonationForm({
           placeholder="Describe the food and portions."
         />
       </Field>
-      <div className="form-row three">
+      <div className="form-row">
         <Field label="Dietary classification" name="dietary">
           <Select
             name="dietary"
@@ -546,7 +545,7 @@ function DonationForm({
             </div>
             <Field label={"Food name " + (index + 2)} name={id + "-name"} />
             <Field label="Description" name={id + "-description"} />
-            <div className="form-row three">
+            <div className="form-row">
               <Field label="Dietary classification" name={id + "-dietary"}>
                 <Select name={id + "-dietary"} options={diets} />
               </Field>
@@ -934,8 +933,11 @@ function AllocationCard({
   const canIssue = volunteer && ["ASSIGNED", "DELIVERED"].includes(a.status);
   return (
     <article className="panel tracking-card">
-      <div className="notice neutral">
-        <span>{nextHandoffStep(a, donor, recipient, volunteer)}</span>
+      <div className="handoff-next">
+        <span className="eyebrow">
+          {a.status === "COMPLETED" ? "HANDOFF COMPLETE" : "NEXT ACTION"}
+        </span>
+        <p>{nextHandoffStep(a, donor, recipient, volunteer)}</p>
       </div>
       <div className="panel-head">
         <div>
@@ -970,6 +972,14 @@ function AllocationCard({
                 )}
               </span>
               <small>{fmt(s)}</small>
+              {i <= position &&
+                a.events?.filter((e) => e.state === s).at(-1) && (
+                  <time className="step-time">
+                    {when(
+                      a.events.filter((e) => e.state === s).at(-1)!.createdAt,
+                    )}
+                  </time>
+                )}
             </div>
           ))}
         </div>
@@ -1315,16 +1325,23 @@ function DiscoverWorkspace({
   user,
   run,
   busy,
+  initialListingId,
+  onReserved,
 }: {
   user: User;
   run: (p: string, b: unknown) => Promise<boolean>;
   busy: boolean;
+  initialListingId?: string;
+  onReserved: () => void;
 }) {
   const [items, I] = useState<Donation[] | null>(null),
     [err, E] = useState(""),
     [search, S] = useState(""),
     [cat, C] = useState("");
   const [qty, Q] = useState<Record<string, string>>({});
+  const [selectedId, SetSelectedId] = useState(initialListingId ?? "");
+  const [minServings, SetMinServings] = useState("");
+  const [maxDistance, SetMaxDistance] = useState("");
   const [dropoffAddress, SetDropoffAddress] = useState("");
   const load = () =>
     api<Donation[]>("matches")
@@ -1333,6 +1350,17 @@ function DiscoverWorkspace({
   useEffect(() => {
     load();
   }, []);
+  const visible = items?.filter(
+    (d) =>
+      (!selectedId || d.id === selectedId) &&
+      (!cat || d.category === cat) &&
+      d.name.toLowerCase().includes(search.toLowerCase()) &&
+      (!minServings || d.available >= Number(minServings)) &&
+      (!maxDistance ||
+        (d.distanceKm !== null &&
+          d.distanceKm !== undefined &&
+          d.distanceKm <= Number(maxDistance))),
+  );
   return (
     <>
       {user.verification !== "VERIFIED" ? (
@@ -1342,6 +1370,17 @@ function DiscoverWorkspace({
         />
       ) : (
         <>
+          {selectedId && (
+            <div className="notice neutral">
+              <span>
+                Selected from discovery. Review availability, add the delivery
+                address and reserve.
+              </span>
+              <Button kind="outline" onClick={() => SetSelectedId("")}>
+                Show all food
+              </Button>
+            </div>
+          )}
           <div className="filters">
             <div className="search-input">
               <Search size={18} />
@@ -1368,7 +1407,36 @@ function DiscoverWorkspace({
               <RefreshCw size={16} /> Refresh
             </Button>
           </div>
-          <div className="panel form-stack">
+          <details className="conversation-details">
+            <summary>More filters</summary>
+            <div className="form-row">
+              <label className="field">
+                <span>Minimum available servings</span>
+                <input
+                  type="number"
+                  min={1}
+                  aria-label="Minimum available servings"
+                  value={minServings}
+                  onChange={(e) => SetMinServings(e.target.value)}
+                />
+              </label>
+              <label className="field">
+                <span>Maximum approximate distance</span>
+                <select
+                  aria-label="Maximum approximate distance"
+                  value={maxDistance}
+                  onChange={(e) => SetMaxDistance(e.target.value)}
+                >
+                  <option value="">Any / unknown</option>
+                  <option value="2">2 km</option>
+                  <option value="5">5 km</option>
+                  <option value="10">10 km</option>
+                  <option value="20">20 km</option>
+                </select>
+              </label>
+            </div>
+          </details>
+          <div className="panel form-stack" id="delivery-location">
             <label className="field">
               <span>Delivery address</span>
               <input
@@ -1396,57 +1464,60 @@ function DiscoverWorkspace({
             <div className="skeleton" />
           ) : (
             <div className="card-grid">
-              {items
-                .filter(
-                  (d) =>
-                    (!cat || d.category === cat) &&
-                    d.name.toLowerCase().includes(search.toLowerCase()),
-                )
-                .map((d) => (
-                  <DonationCard d={d} key={d.id}>
-                    <div className="reserve-row">
-                      <input
-                        type="number"
-                        aria-label={"Servings to reserve for " + d.name}
-                        min={1}
-                        max={Math.min(user.capacity, d.available)}
-                        value={qty[d.id] ?? "1"}
-                        onChange={(e) => Q({ ...qty, [d.id]: e.target.value })}
-                      />
-                      <Button
-                        disabled={
-                          busy ||
-                          dropoffAddress.trim().length < 5 ||
-                          Number(qty[d.id] ?? 1) < 1 ||
-                          Number(qty[d.id] ?? 1) >
-                            Math.min(user.capacity, d.available)
-                        }
-                        onClick={async () => {
-                          if (
-                            await run("donations/" + d.id + "/reserve", {
-                              quantity: Number(qty[d.id] ?? 1),
-                              requestKey: crypto.randomUUID(),
-                              dropoffAddress: dropoffAddress.trim(),
-                            })
-                          )
-                            load();
-                        }}
-                      >
-                        Reserve <ArrowRight size={16} />
-                      </Button>
-                    </div>
-                  </DonationCard>
-                ))}
+              {visible?.map((d) => (
+                <DonationCard d={d} key={d.id}>
+                  {!dropoffAddress.trim() && (
+                    <a href="#delivery-location" className="small text-button">
+                      Add delivery address before reserving
+                    </a>
+                  )}
+                  <div className="reserve-row">
+                    <input
+                      type="number"
+                      aria-label={"Servings to reserve for " + d.name}
+                      min={1}
+                      max={Math.min(user.capacity, d.available)}
+                      value={qty[d.id] ?? "1"}
+                      onChange={(e) => Q({ ...qty, [d.id]: e.target.value })}
+                    />
+                    <Button
+                      disabled={
+                        busy ||
+                        dropoffAddress.trim().length < 5 ||
+                        Number(qty[d.id] ?? 1) < 1 ||
+                        Number(qty[d.id] ?? 1) >
+                          Math.min(user.capacity, d.available)
+                      }
+                      onClick={async () => {
+                        if (
+                          await run("donations/" + d.id + "/reserve", {
+                            quantity: Number(qty[d.id] ?? 1),
+                            requestKey: crypto.randomUUID(),
+                            dropoffAddress: dropoffAddress.trim(),
+                          })
+                        )
+                          onReserved();
+                      }}
+                    >
+                      Reserve <ArrowRight size={16} />
+                    </Button>
+                  </div>
+                </DonationCard>
+              ))}
             </div>
           )}
-          {items?.filter(
-            (d) =>
-              (!cat || d.category === cat) &&
-              d.name.toLowerCase().includes(search.toLowerCase()),
-          ).length === 0 && (
+          {visible?.length === 0 && (
             <Empty
-              title="No matching food"
-              description="New eligible donations in your city will appear here."
+              title={
+                selectedId
+                  ? "Selected listing is unavailable"
+                  : "No matching food"
+              }
+              description={
+                selectedId
+                  ? "It may have been reserved, expired or not match your organization requirements. Choose Show all food."
+                  : "New eligible donations in your city will appear here."
+              }
             />
           )}
         </>
@@ -1696,7 +1767,11 @@ export function Workspace({
   logout,
   theme,
   toggle,
+  initialTab = "overview",
+  initialListingId,
 }: {
+  initialTab?: string;
+  initialListingId?: string;
   user: User;
   onUser: (u: User) => void;
   logout: () => Promise<void>;
@@ -1705,7 +1780,7 @@ export function Workspace({
 }) {
   const [editing, Edit] = useState<Donation | null>(null);
   const [dash, D] = useState<Dash | null>(null),
-    [tab, T] = useState("overview"),
+    [tab, T] = useState(initialTab),
     [busy, B] = useState(false),
     [error, E] = useState(""),
     [notice, N] = useState(""),
@@ -1744,9 +1819,18 @@ export function Workspace({
       B(false);
     }
   };
+  const setTab = (v: string) => {
+    T(v);
+    window.history.replaceState(
+      window.history.state,
+      "",
+      v === "overview" ? "/workspace" : "/workspace/" + v,
+    );
+    window.scrollTo({ top: 0, behavior: "auto" });
+  };
   const go = (v: string) => {
     if (v !== "create") Edit(null);
-    T(v);
+    setTab(v);
     E("");
     N("");
     M(false);
@@ -1801,6 +1885,20 @@ export function Workspace({
     profile: "Profile & settings",
   };
   const unread = dash?.notifications.filter((x) => !x.readAt).length ?? 0;
+  const activeAllocations =
+    dash?.allocations.filter((a) =>
+      ["RESERVED", "ASSIGNED", "COLLECTED", "IN_TRANSIT", "DELIVERED"].includes(
+        a.status,
+      ),
+    ) ?? [];
+  const ongoing = activeAllocations.find((a) =>
+    vol ? a.delivery?.volunteerId === user.id : true,
+  );
+  const sortedAllocations = [...(dash?.allocations ?? [])].sort(
+    (a, b) =>
+      Number(activeAllocations.some((x) => x.id === b.id)) -
+      Number(activeAllocations.some((x) => x.id === a.id)),
+  );
   return (
     <div className="workspace">
       <aside className={"sidebar " + (mobile ? "mobile-open" : "")}>
@@ -1813,11 +1911,12 @@ export function Workspace({
           </div>
         </div>
         <div className="sidebar-label">WORKSPACE</div>
-        <nav>
+        <nav aria-label="Workspace navigation">
           {nav.map(({ id, label, icon: I }) => (
             <button
               key={id}
               className={tab === id ? "selected" : ""}
+              aria-current={tab === id ? "page" : undefined}
               onClick={() => go(id)}
             >
               <I size={18} />
@@ -1835,11 +1934,20 @@ export function Workspace({
           </button>
         </div>
       </aside>
+      {mobile && (
+        <button
+          type="button"
+          className="workspace-overlay"
+          aria-label="Close navigation"
+          onClick={() => M(false)}
+        />
+      )}
       <main className="workspace-main">
         <div className="workspace-bar">
           <button
             className="icon-btn workspace-menu"
-            aria-label="Open workspace menu"
+            aria-label={mobile ? "Close workspace menu" : "Open workspace menu"}
+            aria-expanded={mobile}
             onClick={() => M((v) => !v)}
           >
             {mobile ? <X /> : <Menu />}
@@ -1888,7 +1996,13 @@ export function Workspace({
               <p>
                 {tab === "overview"
                   ? "Your contribution, from the first serving to the final handover."
-                  : "Manage your local demonstration workspace."}
+                  : tab === "tracking"
+                    ? "Follow the current handoff and complete the next action."
+                    : tab === "discover"
+                      ? "Choose food for your organization and reserve only what you can receive."
+                      : tab === "jobs"
+                        ? "Accept a suitable pickup and follow the route."
+                        : ""}
               </p>
             </div>
             <span
@@ -1962,6 +2076,19 @@ export function Workspace({
                       icon={Bell}
                     />
                   </div>
+                  {ongoing && !admin && (
+                    <div className="panel next-action-panel">
+                      <div>
+                        <span className="eyebrow">YOUR NEXT STEP</span>
+                        <h2>{ongoing.donation.name}</h2>
+                        <p>{nextHandoffStep(ongoing, donor, rec, vol)}</p>
+                      </div>
+                      <Button onClick={() => go("tracking")}>
+                        Continue {vol ? "delivery" : "tracking"}{" "}
+                        <ArrowRight size={17} />
+                      </Button>
+                    </div>
+                  )}
                   <div className="workspace-hero">
                     <div>
                       <span className="eyebrow">MAKE EVERY SERVING COUNT</span>
@@ -2095,7 +2222,7 @@ export function Workspace({
                                   disabled={busy}
                                   onClick={() => {
                                     Edit(d);
-                                    T("create");
+                                    setTab("create");
                                   }}
                                 >
                                   Edit / review
@@ -2138,7 +2265,19 @@ export function Workspace({
                 </>
               )}
               {tab === "discover" && rec && (
-                <DiscoverWorkspace user={user} run={run} busy={busy} />
+                <DiscoverWorkspace
+                  user={user}
+                  run={run}
+                  busy={busy}
+                  initialListingId={initialListingId}
+                  onReserved={() => {
+                    setTab("tracking");
+                    N(
+                      "Saved successfully. Reservation confirmed. Wait for an assigned volunteer.",
+                    );
+                    M(false);
+                  }}
+                />
               )}
               {tab === "requests" && rec && (
                 <>
@@ -2247,7 +2386,17 @@ export function Workspace({
                       {user.available ? "Go unavailable" : "Go available"}
                     </Button>
                   </div>
-                  {dash.jobs.length ? (
+                  {ongoing ? (
+                    <div className="panel next-action-panel">
+                      <div>
+                        <h3>One active delivery at a time</h3>
+                        <p>{nextHandoffStep(ongoing, donor, rec, vol)}</p>
+                      </div>
+                      <Button onClick={() => go("tracking")}>
+                        Continue delivery <ArrowRight size={16} />
+                      </Button>
+                    </div>
+                  ) : dash.jobs.length ? (
                     <div className="card-grid">
                       {dash.jobs.map((j) => (
                         <DonationCard
@@ -2257,12 +2406,25 @@ export function Workspace({
                           <p className="small">
                             Drop-off area: {j.recipient.area},{" "}
                             {j.recipient.city}
+                            <br />
+                            {j.distanceKm == null
+                              ? "Pickup distance unavailable"
+                              : j.distanceKm +
+                                " km approximate pickup distance"}
                           </p>
                           <Button
                             disabled={busy || !user.available}
-                            onClick={() =>
-                              run("allocations/" + j.id + "/assign", {})
-                            }
+                            onClick={async () => {
+                              if (
+                                await run("allocations/" + j.id + "/assign", {})
+                              ) {
+                                setTab("tracking");
+                                N(
+                                  "Saved successfully. Pickup assigned. Open directions below.",
+                                );
+                                M(false);
+                              }
+                            }}
                           >
                             Accept pickup <ArrowRight size={16} />
                           </Button>
@@ -2279,7 +2441,7 @@ export function Workspace({
               )}
               {tab === "tracking" &&
                 (dash.allocations.length ? (
-                  dash.allocations.map((a) => (
+                  sortedAllocations.map((a) => (
                     <AllocationCard
                       key={a.id}
                       a={a}
