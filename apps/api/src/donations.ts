@@ -509,6 +509,16 @@ export async function transition(
       throw new ConflictException(
         "Food consumption deadline passed. Report an incident or reject instead.",
       );
+    let confirmedQuantity: number | undefined;
+    if (action === "confirm") {
+      const received = parse(
+        z.object({
+          received: z.number().int().min(1).max(a.quantity).optional(),
+        }),
+        body,
+      );
+      confirmedQuantity = received.received ?? a.quantity;
+    }
     if (action === "collect" || action === "confirm") {
       const valid = await verifyCustody(
         tx,
@@ -521,7 +531,10 @@ export async function transition(
     }
     const x = await tx.allocation.updateMany({
       where: { id, status: { in: t.from } },
-      data: { status: t.to },
+      data: {
+        status: t.to,
+        ...(confirmedQuantity === undefined ? {} : { confirmedQuantity }),
+      },
     });
     if (x.count !== 1)
       throw new ConflictException("This delivery was updated by someone else.");
@@ -535,7 +548,16 @@ export async function transition(
         data: { available: { increment: a.quantity } },
       });
     await tx.trackingEvent.create({
-      data: { allocationId: id, actorId: u.id, state: t.to },
+      data: {
+        allocationId: id,
+        actorId: u.id,
+        state: t.to,
+        ...(confirmedQuantity !== undefined && confirmedQuantity < a.quantity
+          ? {
+              note: `Received ${confirmedQuantity} of ${a.quantity} reserved servings. Shortfall sent for coordinator review.`,
+            }
+          : {}),
+      },
     });
     for (const target of new Set(
       [a.recipientId, a.donation.donorId, a.delivery?.volunteerId].filter(
@@ -547,6 +569,14 @@ export async function transition(
           userId: target,
           text:
             a.donation.name + ": " + t.to.toLowerCase().replaceAll("_", " "),
+        },
+      });
+    if (confirmedQuantity !== undefined && confirmedQuantity < a.quantity)
+      await tx.incident.create({
+        data: {
+          userId: u.id,
+          allocationId: id,
+          description: `Partial receipt: ${confirmedQuantity} of ${a.quantity}. Missing servings require review; no automatic redistribution.`,
         },
       });
     if (action === "reject")

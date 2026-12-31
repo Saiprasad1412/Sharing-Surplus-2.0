@@ -691,9 +691,33 @@ test("live PostgreSQL lifecycle, concurrent split reservations, isolation and au
           volunteer,
         );
         assert.equal(d.status, 201);
+        const impactBefore = (await req("impact")).data.meals;
         assert.equal(
-          (await req(route + "confirm", { code: d.data.code }, a)).status,
+          (await req(route + "confirm", { code: d.data.code, received: 8 }, a))
+            .status,
+          400,
+        );
+        assert.equal(
+          (await req(route + "confirm", { code: d.data.code, received: 6 }, a))
+            .status,
           201,
+        );
+        assert.equal((await req("impact")).data.meals - impactBefore, 6);
+        assert.equal(
+          (
+            await db.allocation.findUniqueOrThrow({
+              where: { id: fresh.data.id },
+            })
+          ).confirmedQuantity,
+          6,
+        );
+        assert.match(
+          await (
+            await fetch(host + route + "receipt.csv", {
+              headers: { Cookie: a.cookie },
+            })
+          ).text(),
+          /,"6",/,
         );
         const csv = await (
           await fetch(host + "admin/report.csv", {
@@ -707,7 +731,7 @@ test("live PostgreSQL lifecycle, concurrent split reservations, isolation and au
         );
         assert.match(
           rows.find((row) => row.includes(fresh.data.id)) ?? "",
-          /"COMPLETED".*?"B-TEST".*?"7","[^"]+"$/,
+          /"COMPLETED".*?"B-TEST".*?"6","[^"]+"$/,
         );
         assert.equal(
           (await db.donation.findUniqueOrThrow({ where: { id: group[1].id } }))

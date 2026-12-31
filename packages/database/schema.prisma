@@ -121,6 +121,7 @@ model Allocation {
   recipientId String
   recipient User @relation(fields:[recipientId],references:[id])
   quantity Int
+  confirmedQuantity Int?
   status AllocationStatus @default(RESERVED)
   requestKey String @unique
   dropoffAddress String?

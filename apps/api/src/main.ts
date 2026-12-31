@@ -66,11 +66,9 @@ class ApiController {
   }
   @Get("impact") async impact() {
     const [delivered, available, recipients, volunteers] = await Promise.all([
-      db.allocation.aggregate({
-        where: { status: "COMPLETED" },
-        _sum: { quantity: true },
-        _count: true,
-      }),
+      db.$queryRaw<
+        { meals: bigint; deliveries: bigint }[]
+      >`SELECT COALESCE(SUM(COALESCE("confirmedQuantity","quantity")),0)::bigint AS meals,COUNT(*)::bigint AS deliveries FROM "Allocation" WHERE status='COMPLETED'`,
       db.donation.aggregate({
         where: {
           status: "PUBLISHED",
@@ -96,8 +94,8 @@ class ApiController {
     ]);
     return {
       demo,
-      meals: delivered._sum.quantity ?? 0,
-      deliveries: delivered._count,
+      meals: Number(delivered[0]?.meals ?? 0),
+      deliveries: Number(delivered[0]?.deliveries ?? 0),
       available: available._sum.available ?? 0,
       recipients,
       volunteers,
@@ -489,6 +487,7 @@ class ApiController {
         select: {
           id: true,
           quantity: true,
+          confirmedQuantity: true,
           status: true,
           recipientId: true,
           dropoffAddress: !donor,

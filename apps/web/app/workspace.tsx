@@ -354,6 +354,30 @@ function FoodConditionFields({
           defaultValue={oldDate}
         />
       </div>
+      <details className="conversation-details">
+        <summary>Schedule pickup for later (optional)</summary>
+        <Field
+          label="Pickup opens"
+          name={n("pickupFrom")}
+          type="datetime-local"
+          required={false}
+          min={localTime(0)}
+          defaultValue={
+            initial && +new Date(initial.pickupFrom) > Date.now()
+              ? new Date(
+                  +new Date(initial.pickupFrom) -
+                    new Date(initial.pickupFrom).getTimezoneOffset() * 60000,
+                )
+                  .toISOString()
+                  .slice(0, 16)
+              : undefined
+          }
+        />
+        <p className="small muted">
+          Food must already be prepared. For a future batch, save a draft and
+          publish after preparation.
+        </p>
+      </details>
       <p className="small muted">
         Choose a time by which the food must be handed over and used. Pickup
         closes 15 minutes earlier.
@@ -385,7 +409,11 @@ function simpleFoodTiming(f: FormData, prefix = "", initial?: Donation) {
   };
   return {
     preparedAt: new Date(prepared).toISOString(),
-    pickupFrom: new Date(now).toISOString(),
+    pickupFrom: new Date(
+      val(f, prefix + "pickupFrom")
+        ? +new Date(val(f, prefix + "pickupFrom"))
+        : now,
+    ).toISOString(),
     pickupUntil: new Date(deadline - 15 * 60000).toISOString(),
     consumeBy: new Date(deadline).toISOString(),
     storage: initial?.storage || "Not reported",
@@ -847,6 +875,7 @@ function AllocationCard({
 }) {
   const [messagesOpen, SetMessagesOpen] = useState(false);
   const [code, setCode] = useState("");
+  const [received, SetReceived] = useState(String(a.quantity));
   const [failReason, setFailReason] = useState("");
   const [editDropoff, SetEditDropoff] = useState(false);
   const [dropoffInput, SetDropoffInput] = useState(a.dropoffAddress ?? "");
@@ -1119,6 +1148,29 @@ function AllocationCard({
           )}
         </div>
       )}
+      {recipient && a.status === "DELIVERED" && (
+        <label className="field">
+          <span>Servings actually received</span>
+          <input
+            aria-label="Servings actually received"
+            type="number"
+            min={1}
+            max={a.quantity}
+            value={received}
+            onChange={(e) => SetReceived(e.target.value)}
+          />
+          <small className="muted">
+            If you received none, use Reject / report instead. Shortfalls go to
+            the coordinator.
+          </small>
+        </label>
+      )}
+      {a.status === "COMPLETED" && (
+        <p className="match-note">
+          Received {a.confirmedQuantity ?? a.quantity} of {a.quantity} reserved
+          servings.
+        </p>
+      )}
       {needsCode && (
         <div className="form-stack">
           <HandoffScanner onCode={setCode} />
@@ -1145,6 +1197,10 @@ function AllocationCard({
             kind={["cancel", "reject"].includes(action) ? "outline" : "primary"}
             disabled={
               busy ||
+              (action === "confirm" &&
+                (!Number.isInteger(Number(received)) ||
+                  Number(received) < 1 ||
+                  Number(received) > a.quantity)) ||
               (["collect", "confirm"].includes(action) &&
                 code.replaceAll("-", "").length !== 12)
             }
@@ -1152,7 +1208,11 @@ function AllocationCard({
               if (
                 await run(
                   "allocations/" + a.id + "/" + action,
-                  ["collect", "confirm"].includes(action) ? { code } : {},
+                  action === "confirm"
+                    ? { code, received: Number(received) }
+                    : action === "collect"
+                      ? { code }
+                      : {},
                 )
               ) {
                 setCode("");
@@ -1558,7 +1618,7 @@ function ContributionChart({ allocations }: { allocations: Allocation[] }) {
     if (!completed) continue;
     const month = months.find((m) => m.key === completed.createdAt.slice(0, 7));
     if (month) {
-      month.servings += a.quantity;
+      month.servings += a.confirmedQuantity ?? a.quantity;
       month.deliveries++;
     }
   }
@@ -1882,7 +1942,10 @@ export function Workspace({
                       label="Completed servings"
                       value={dash.allocations
                         .filter((a) => a.status === "COMPLETED")
-                        .reduce((s, a) => s + a.quantity, 0)}
+                        .reduce(
+                          (s, a) => s + (a.confirmedQuantity ?? a.quantity),
+                          0,
+                        )}
                       icon={Utensils}
                     />
                     <Metric

@@ -84,7 +84,7 @@ export async function receipt(u: User, id: string) {
       "DEMONSTRATION ACKNOWLEDGEMENT",
       a.id,
       a.donation.name,
-      a.quantity,
+      a.confirmedQuantity ?? a.quantity,
       a.recipient.name,
       event?.createdAt.toISOString(),
     ]
@@ -98,6 +98,7 @@ export async function report(u: User) {
     select: {
       id: true,
       quantity: true,
+      confirmedQuantity: true,
       status: true,
       createdAt: true,
       donation: {
@@ -148,7 +149,7 @@ export async function report(u: User) {
         x.donation.donor.name,
         x.recipient.name,
         x.recipient.area,
-        x.status === "COMPLETED" ? x.quantity : 0,
+        x.status === "COMPLETED" ? (x.confirmedQuantity ?? x.quantity) : 0,
         x.events[0]?.createdAt.toISOString(),
       ]
         .map(csvCell)

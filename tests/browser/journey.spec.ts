@@ -201,12 +201,17 @@ test("donor → recipient → volunteer → verified completion using browser", 
     await rtrack
       .getByRole("textbox", { name: "One-time handoff code" })
       .fill(deliveryCode);
+    await rtrack.getByLabel("Servings actually received").fill("3");
     await rtrack.getByRole("button", { name: "Confirm delivery" }).click();
     await expect(rtrack.locator(".tag")).toHaveText("Completed");
     await donor.getByRole("button", { name: "Refresh dashboard" }).click();
     await vol.getByRole("button", { name: "Refresh dashboard" }).click();
     await expect(track.locator(".tag")).toHaveText("Completed");
     await expect(vtrack.locator(".tag")).toHaveText("Completed");
+    for (const x of [track, vtrack, rtrack])
+      await expect(
+        x.getByText("Received 3 of 4 reserved servings.", { exact: true }),
+      ).toBeVisible();
     await expect(
       track.getByText("Fictional QA delivery address", { exact: false }),
     ).toHaveCount(0);
@@ -232,6 +237,9 @@ test("donor → recipient → volunteer → verified completion using browser", 
       });
       const ids = as.map((x) => x.id);
       await db.$transaction([
+        db.incident.deleteMany({
+          where: { allocationId: { in: as.map((x) => x.id) } },
+        }),
         db.trackingEvent.deleteMany({ where: { allocationId: { in: ids } } }),
         db.delivery.deleteMany({ where: { allocationId: { in: ids } } }),
         db.allocation.deleteMany({ where: { id: { in: ids } } }),

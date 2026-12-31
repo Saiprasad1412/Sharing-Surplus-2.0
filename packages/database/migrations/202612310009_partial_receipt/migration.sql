@@ -1,0 +1,2 @@
+ALTER TABLE "Allocation" ADD COLUMN "confirmedQuantity" INTEGER;
+ALTER TABLE "Allocation" ADD CONSTRAINT "Allocation_confirmedQuantity_check" CHECK ("confirmedQuantity" IS NULL OR ("confirmedQuantity" > 0 AND "confirmedQuantity" <= "quantity"));

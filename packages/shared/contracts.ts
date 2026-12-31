@@ -63,6 +63,7 @@ export type Impact = {
 export type Allocation = {
   id: string;
   quantity: number;
+  confirmedQuantity?: number | null;
   status: string;
   recipientId: string;
   dropoffAddress?: string | null;
