@@ -1,0 +1,1 @@
+ALTER TABLE "Allocation" ADD COLUMN "dropoffAddress" TEXT;

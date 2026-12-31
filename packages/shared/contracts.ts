@@ -58,6 +58,7 @@ export type Allocation = {
   quantity: number;
   status: string;
   recipientId: string;
+  dropoffAddress?: string | null;
   createdAt: string;
   donation: Donation;
   recipient: { name: string; city: string; area: string };

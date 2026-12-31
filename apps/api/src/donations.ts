@@ -198,10 +198,11 @@ export async function browse(
 export async function reserve(u: User, id: string, body: unknown) {
   requireRole(u, "RECIPIENT");
   verified(u);
-  const { quantity, requestKey } = parse(
+  const { quantity, requestKey, dropoffAddress } = parse(
     z.object({
       quantity: z.number().int().min(1).max(10000),
       requestKey: z.uuid(),
+      dropoffAddress: clean(5, 200),
     }),
     body,
   );
@@ -216,7 +217,8 @@ export async function reserve(u: User, id: string, body: unknown) {
         if (
           old.recipientId !== u.id ||
           old.donationId !== id ||
-          old.quantity !== quantity
+          old.quantity !== quantity ||
+          old.dropoffAddress !== dropoffAddress
         )
           throw new ConflictException("Request ID was already used.");
         return old;
@@ -277,6 +279,7 @@ export async function reserve(u: User, id: string, body: unknown) {
           recipientId: u.id,
           quantity,
           requestKey,
+          dropoffAddress,
           delivery: { create: {} },
           events: { create: { actorId: u.id, state: "RESERVED" } },
         },
@@ -296,6 +299,34 @@ export async function reserve(u: User, id: string, body: unknown) {
       );
     throw e;
   }
+}
+export async function setDropoffAddress(u: User, id: string, body: unknown) {
+  requireRole(u, "RECIPIENT");
+  verified(u);
+  const { dropoffAddress } = parse(
+    z.object({ dropoffAddress: clean(5, 200) }),
+    body,
+  );
+  return db.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "Allocation" WHERE id=${id} FOR UPDATE`;
+    const a = await tx.allocation.findUnique({
+      where: { id },
+      include: { delivery: true },
+    });
+    if (!a || a.recipientId !== u.id)
+      throw new NotFoundException("Reservation not found.");
+    if (!["RESERVED", "ASSIGNED", "COLLECTED"].includes(a.status))
+      throw new ConflictException("Address can only change before transit.");
+    await tx.allocation.update({ where: { id }, data: { dropoffAddress } });
+    if (a.delivery?.volunteerId)
+      await tx.notification.create({
+        data: {
+          userId: a.delivery.volunteerId,
+          text: "Recipient updated the private delivery address. Check My deliveries.",
+        },
+      });
+    return { ok: true };
+  });
 }
 export async function cancelDonation(u: User, id: string) {
   requireRole(u, "INDIVIDUAL_DONOR", "BUSINESS_DONOR");
@@ -465,6 +496,10 @@ export async function transition(
         now >= a.donation.consumeBy)
     )
       throw new ConflictException("Pickup is outside the allowed window.");
+    if (action === "transit" && !a.dropoffAddress)
+      throw new ConflictException(
+        "Ask the recipient to add a delivery address before starting transit.",
+      );
     if (
       ["transit", "arrive", "confirm"].includes(action) &&
       now >= a.donation.consumeBy

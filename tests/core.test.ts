@@ -5,6 +5,9 @@ import { PrismaClient } from "@prisma/client";
 import { checkTimes, matchScore } from "../apps/api/src/donations";
 import { haversine, approximateLocation } from "../apps/api/src/geo";
 import { hashPassword } from "../apps/api/src/auth";
+import QRCode from "qrcode";
+import sharp from "sharp";
+import { decodeHandoffPixels } from "../apps/web/app/handoff-scanner";
 const host = "http://127.0.0.1:4311/api/";
 const origin = "http://127.0.0.1:4310";
 const db = new PrismaClient();
@@ -75,6 +78,22 @@ const makeDonation = (name: string, total = 100) => ({
   area: "Test area",
   declaration: true,
   draft: false,
+});
+test("QR decoder accepts only real handoff-formatted codes from pixels", async () => {
+  for (const [value, expected] of [
+    ["A1B2C3D4E5F6", "A1B2C3D4E5F6"],
+    ["https://example.invalid", null],
+  ] as const) {
+    const png = await QRCode.toBuffer(value, { width: 200, margin: 3 });
+    const { data, info } = await sharp(png)
+      .ensureAlpha()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    assert.equal(
+      decodeHandoffPixels(new Uint8ClampedArray(data), info.width, info.height),
+      expected,
+    );
+  }
 });
 test("time validation blocks invalid food and score never passes ineligible candidates", () => {
   assert.throws(() =>
@@ -248,7 +267,11 @@ test("live PostgreSQL lifecycle, concurrent split reservations, isolation and au
       "100 portions split 40/35/25; idempotent repeat and no over-allocation",
       async () => {
         const key = randomUUID();
-        const body = { quantity: 40, requestKey: key };
+        const body = {
+          quantity: 40,
+          dropoffAddress: "Private QA delivery address",
+          requestKey: key,
+        };
         const r = await req("donations/" + donationId + "/reserve", body, a);
         assert.equal(r.status, 201, JSON.stringify(r.data));
         allocationId = r.data.id;
@@ -260,7 +283,11 @@ test("live PostgreSQL lifecycle, concurrent split reservations, isolation and au
           (
             await req(
               "donations/" + donationId + "/reserve",
-              { quantity: 35, requestKey: randomUUID() },
+              {
+                quantity: 35,
+                dropoffAddress: "Private QA delivery address",
+                requestKey: randomUUID(),
+              },
               b,
             )
           ).status,
@@ -270,7 +297,11 @@ test("live PostgreSQL lifecycle, concurrent split reservations, isolation and au
           (
             await req(
               "donations/" + donationId + "/reserve",
-              { quantity: 25, requestKey: randomUUID() },
+              {
+                quantity: 25,
+                dropoffAddress: "Private QA delivery address",
+                requestKey: randomUUID(),
+              },
               c,
             )
           ).status,
@@ -280,7 +311,11 @@ test("live PostgreSQL lifecycle, concurrent split reservations, isolation and au
           (
             await req(
               "donations/" + donationId + "/reserve",
-              { quantity: 1, requestKey: randomUUID() },
+              {
+                quantity: 1,
+                dropoffAddress: "Private QA delivery address",
+                requestKey: randomUUID(),
+              },
               a,
             )
           ).status,
@@ -362,6 +397,38 @@ test("live PostgreSQL lifecycle, concurrent split reservations, isolation and au
         assert.equal(
           (await req("allocations/" + allocationId + "/assign", {}, volunteer))
             .status,
+          201,
+        );
+        const donorDash = await req("dashboard", undefined, donor);
+        const owned = donorDash.data.allocations.find(
+          (x: { id: string }) => x.id === allocationId,
+        );
+        assert.equal(owned.dropoffAddress, undefined);
+        const privateDash = await req("dashboard", undefined, volunteer);
+        assert.equal(
+          privateDash.data.allocations.find(
+            (x: { id: string }) => x.id === allocationId,
+          ).dropoffAddress,
+          "Private QA delivery address",
+        );
+        assert.equal(
+          (
+            await req(
+              "allocations/" + allocationId + "/dropoff-address",
+              { dropoffAddress: "Unauthorized QA address" },
+              b,
+            )
+          ).status,
+          404,
+        );
+        assert.equal(
+          (
+            await req(
+              "allocations/" + allocationId + "/dropoff-address",
+              { dropoffAddress: "Updated private QA delivery address" },
+              a,
+            )
+          ).status,
           201,
         );
         assert.equal(
@@ -539,12 +606,20 @@ test("live PostgreSQL lifecycle, concurrent split reservations, isolation and au
         assert.equal(group[1].total, 20);
         const expired = await req(
           "donations/" + group[0].id + "/reserve",
-          { quantity: 5, requestKey: randomUUID() },
+          {
+            quantity: 5,
+            dropoffAddress: "Private QA delivery address",
+            requestKey: randomUUID(),
+          },
           a,
         );
         const fresh = await req(
           "donations/" + group[1].id + "/reserve",
-          { quantity: 7, requestKey: randomUUID() },
+          {
+            quantity: 7,
+            dropoffAddress: "Private QA delivery address",
+            requestKey: randomUUID(),
+          },
           a,
         );
         assert.equal(expired.status, 201);
@@ -639,12 +714,20 @@ test("live PostgreSQL lifecycle, concurrent split reservations, isolation and au
         const inputs = await Promise.all([
           req(
             "donations/" + fullId + "/reserve",
-            { quantity: 70, requestKey: randomUUID() },
+            {
+              quantity: 70,
+              dropoffAddress: "Private QA delivery address",
+              requestKey: randomUUID(),
+            },
             a,
           ),
           req(
             "donations/" + fullId + "/reserve",
-            { quantity: 40, requestKey: randomUUID() },
+            {
+              quantity: 40,
+              dropoffAddress: "Private QA delivery address",
+              requestKey: randomUUID(),
+            },
             b,
           ),
         ]);
@@ -686,7 +769,11 @@ test("live PostgreSQL lifecycle, concurrent split reservations, isolation and au
           (
             await req(
               "donations/" + expiredId + "/reserve",
-              { quantity: 1, requestKey: randomUUID() },
+              {
+                quantity: 1,
+                dropoffAddress: "Private QA delivery address",
+                requestKey: randomUUID(),
+              },
               a,
             )
           ).status,

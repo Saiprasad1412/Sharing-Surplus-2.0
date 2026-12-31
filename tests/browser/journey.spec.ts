@@ -118,6 +118,9 @@ test("donor → recipient → volunteer → verified completion using browser", 
     await expect(card).toBeVisible();
     await expect(card).toContainText("5 of 5 servings available");
     await card.getByRole("spinbutton").fill("4");
+    await rec
+      .getByLabel("Delivery address", { exact: true })
+      .fill("Fictional QA delivery address");
     await card.getByRole("button", { name: "Reserve" }).click();
     await expect(
       rec.getByText("Saved successfully.", { exact: true }),
@@ -146,6 +149,16 @@ test("donor → recipient → volunteer → verified completion using browser", 
     ).toContainText("Saved");
     await vol.getByRole("button", { name: "My deliveries" }).click();
     const vtrack = vol.locator(".tracking-card").filter({ hasText: prefix });
+    const directions = vtrack.getByRole("link", {
+      name: "Get pickup directions",
+    });
+    await expect(directions).toBeVisible();
+    const destination = new URL((await directions.getAttribute("href"))!);
+    expect(destination.hostname).toBe("www.google.com");
+    expect(destination.searchParams.get("destination")).toContain(
+      "Fictional QA pickup location",
+    );
+    await expect(directions).toHaveAttribute("target", "_blank");
     await vtrack.getByRole("button", { name: "Generate handoff code" }).click();
     await expect(vtrack.getByTestId("handoff-code")).toBeVisible();
     const pickupCode = await vtrack.getByTestId("handoff-code").innerText();
@@ -153,15 +166,33 @@ test("donor → recipient → volunteer → verified completion using browser", 
     await donor.getByRole("button", { name: "Refresh dashboard" }).click();
     const track = donor.locator(".tracking-card").filter({ hasText: prefix });
     await expect(track).toBeVisible();
-    await track
-      .getByRole("textbox", { name: "One-time handoff code" })
-      .fill(pickupCode);
+    const qrSource = await vtrack
+      .getByAltText("QR containing the handoff code")
+      .getAttribute("src");
+    expect(qrSource).toMatch(/^data:image\/png;base64,/);
+    await track.getByLabel("Select QR image").setInputFiles({
+      name: "synthetic-pickup.png",
+      mimeType: "image/png",
+      buffer: Buffer.from(qrSource!.split(",")[1], "base64"),
+    });
+    await expect(
+      track.getByRole("textbox", { name: "One-time handoff code" }),
+    ).toHaveValue(pickupCode);
     await track.getByRole("button", { name: "Confirm collection" }).click();
-    await expect(track).toContainText("Collected");
+    await expect(track.locator(".tag")).toHaveText("Collected");
     await vol.getByRole("button", { name: "Refresh dashboard" }).click();
+    const dropoffLink = vtrack.getByRole("link", {
+      name: "Get delivery directions",
+    });
+    await expect(dropoffLink).toBeVisible();
+    expect(
+      new URL((await dropoffLink.getAttribute("href"))!).searchParams.get(
+        "destination",
+      ),
+    ).toContain("Fictional QA delivery address");
     await vtrack.getByRole("button", { name: "Start transit" }).click();
     await vtrack.getByRole("button", { name: "Mark arrived" }).click();
-    await expect(vtrack).toContainText("Delivered");
+    await expect(vtrack.locator(".tag")).toHaveText("Delivered");
     await vtrack.getByRole("button", { name: "Generate handoff code" }).click();
     await expect(vtrack.getByTestId("handoff-code")).toBeVisible();
     const deliveryCode = await vtrack.getByTestId("handoff-code").innerText();
@@ -172,6 +203,13 @@ test("donor → recipient → volunteer → verified completion using browser", 
       .fill(deliveryCode);
     await rtrack.getByRole("button", { name: "Confirm delivery" }).click();
     await expect(rtrack.locator(".tag")).toHaveText("Completed");
+    await donor.getByRole("button", { name: "Refresh dashboard" }).click();
+    await vol.getByRole("button", { name: "Refresh dashboard" }).click();
+    await expect(track.locator(".tag")).toHaveText("Completed");
+    await expect(vtrack.locator(".tag")).toHaveText("Completed");
+    await expect(
+      track.getByText("Fictional QA delivery address", { exact: false }),
+    ).toHaveCount(0);
     await rec.reload();
     await expect(rec.getByRole("heading", { name: /Welcome/ })).toBeVisible();
     await rec.getByRole("button", { name: "Delivery tracking" }).click();

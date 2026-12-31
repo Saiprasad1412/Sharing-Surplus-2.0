@@ -1,6 +1,7 @@
 "use client";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { HandoffScanner } from "./handoff-scanner";
 import {
   ArrowRight,
   ArrowUpRight,
@@ -707,6 +708,43 @@ function Conversation({
   );
 }
 
+function nextHandoffStep(
+  a: Allocation,
+  donor: boolean,
+  recipient: boolean,
+  volunteer: boolean,
+) {
+  switch (a.status) {
+    case "RESERVED":
+      return "Next: an approved volunteer accepts the pickup.";
+    case "ASSIGNED":
+      return volunteer
+        ? "Next: open pickup directions, meet the donor and show your pickup QR."
+        : donor
+          ? "Next: meet the assigned volunteer and scan their pickup QR to confirm collection."
+          : "Next: wait for the donor to confirm the volunteer’s pickup.";
+    case "COLLECTED":
+      return volunteer
+        ? "Next: check the delivery address, open directions and start transit."
+        : "Next: the volunteer travels to the delivery address.";
+    case "IN_TRANSIT":
+      return volunteer
+        ? "Next: reach the recipient and mark arrived."
+        : recipient
+          ? "Next: receive the food and check the volunteer’s delivery QR."
+          : "The volunteer is on the way to the recipient.";
+    case "DELIVERED":
+      return volunteer
+        ? "Next: generate a delivery QR for the recipient to scan."
+        : recipient
+          ? "Next: scan the volunteer’s delivery QR and confirm receipt."
+          : "Next: recipient confirms delivery.";
+    case "COMPLETED":
+      return "Complete: recipient confirmed receipt. All participants can download an acknowledgement.";
+    default:
+      return "This allocation is closed. Review the recorded status or report an incident.";
+  }
+}
 function AllocationCard({
   a,
   user,
@@ -720,6 +758,8 @@ function AllocationCard({
 }) {
   const [messagesOpen, SetMessagesOpen] = useState(false);
   const [code, setCode] = useState("");
+  const [editDropoff, SetEditDropoff] = useState(false);
+  const [dropoffInput, SetDropoffInput] = useState(a.dropoffAddress ?? "");
   const [challenge, setChallenge] = useState<{
     code: string;
     expiresAt: string;
@@ -775,6 +815,9 @@ function AllocationCard({
   const canIssue = volunteer && ["ASSIGNED", "DELIVERED"].includes(a.status);
   return (
     <article className="panel tracking-card">
+      <div className="notice neutral">
+        <span>{nextHandoffStep(a, donor, recipient, volunteer)}</span>
+      </div>
       <div className="panel-head">
         <div>
           <div className="eyebrow">
@@ -824,6 +867,37 @@ function AllocationCard({
             <b>Pickup</b>
             <br />
             {a.donation.location}
+            {volunteer && a.status === "ASSIGNED" && a.donation.location && (
+              <div className="form-stack pickup-directions">
+                <a
+                  className="btn outline"
+                  href={
+                    "https://www.google.com/maps/dir/?" +
+                    new URLSearchParams({
+                      api: "1",
+                      destination: [
+                        a.donation.location,
+                        a.donation.area,
+                        a.donation.city,
+                        "India",
+                      ]
+                        .filter(Boolean)
+                        .join(", "),
+                    }).toString()
+                  }
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  <MapPin size={16} /> Get pickup directions{" "}
+                  <ArrowUpRight size={15} />
+                </a>
+                <small className="muted">
+                  Opens Google Maps and shares the pickup address only when you
+                  click. Confirm the address with the donor; demo addresses may
+                  be fictional.
+                </small>
+              </div>
+            )}
           </span>
         </div>
         <div>
@@ -843,6 +917,84 @@ function AllocationCard({
           </span>
         </div>
       </div>
+      {(recipient || volunteer) && (
+        <div className="panel form-stack">
+          <h3>Delivery destination</h3>
+          {a.dropoffAddress ? (
+            <p>
+              {a.dropoffAddress}, {a.recipient.area}, {a.recipient.city}
+            </p>
+          ) : (
+            <Notice text="Recipient must add the private delivery address before transit." />
+          )}
+          {recipient &&
+            ["RESERVED", "ASSIGNED", "COLLECTED"].includes(a.status) && (
+              <>
+                {editDropoff || !a.dropoffAddress ? (
+                  <>
+                    <label className="field">
+                      <span>Delivery address</span>
+                      <input
+                        aria-label="Update delivery address"
+                        value={dropoffInput}
+                        onChange={(e) => SetDropoffInput(e.target.value)}
+                        maxLength={200}
+                      />
+                    </label>
+                    <Button
+                      disabled={busy || dropoffInput.trim().length < 5}
+                      onClick={async () => {
+                        if (
+                          await run(
+                            "allocations/" + a.id + "/dropoff-address",
+                            { dropoffAddress: dropoffInput.trim() },
+                          )
+                        )
+                          SetEditDropoff(false);
+                      }}
+                    >
+                      Save delivery address
+                    </Button>
+                  </>
+                ) : (
+                  <Button kind="outline" onClick={() => SetEditDropoff(true)}>
+                    Edit delivery address
+                  </Button>
+                )}
+              </>
+            )}
+          {volunteer &&
+            a.dropoffAddress &&
+            ["COLLECTED", "IN_TRANSIT"].includes(a.status) && (
+              <>
+                <a
+                  className="btn outline"
+                  href={
+                    "https://www.google.com/maps/dir/?" +
+                    new URLSearchParams({
+                      api: "1",
+                      destination: [
+                        a.dropoffAddress,
+                        a.recipient.area,
+                        a.recipient.city,
+                        "India",
+                      ].join(", "),
+                    }).toString()
+                  }
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  <MapPin size={16} /> Get delivery directions{" "}
+                  <ArrowUpRight size={15} />
+                </a>
+                <p className="small muted">
+                  This link shares the destination only when clicked. Demo
+                  addresses may be fictional.
+                </p>
+              </>
+            )}
+        </div>
+      )}
       {canIssue && (
         <div className="panel form-stack custody-panel">
           <h3>
@@ -879,6 +1031,7 @@ function AllocationCard({
       )}
       {needsCode && (
         <div className="form-stack">
+          <HandoffScanner onCode={setCode} />
           <label className="field">
             <span>One-time handoff code</span>
             <input
@@ -960,6 +1113,7 @@ function DiscoverWorkspace({
     [search, S] = useState(""),
     [cat, C] = useState("");
   const [qty, Q] = useState<Record<string, string>>({});
+  const [dropoffAddress, SetDropoffAddress] = useState("");
   const load = () =>
     api<Donation[]>("matches")
       .then(I)
@@ -1002,6 +1156,22 @@ function DiscoverWorkspace({
               <RefreshCw size={16} /> Refresh
             </Button>
           </div>
+          <div className="panel form-stack">
+            <label className="field">
+              <span>Delivery address</span>
+              <input
+                aria-label="Delivery address"
+                value={dropoffAddress}
+                onChange={(e) => SetDropoffAddress(e.target.value)}
+                placeholder="Organization address / delivery point"
+                maxLength={200}
+              />
+            </label>
+            <p className="small muted">
+              Use the exact destination in your selected city. Shared only with
+              the assigned volunteer and coordinator.
+            </p>
+          </div>
           <p className="muted small">
             Match rank uses city, dietary compatibility, remaining capacity,
             collection window and consented approximate distance within your
@@ -1034,6 +1204,7 @@ function DiscoverWorkspace({
                       <Button
                         disabled={
                           busy ||
+                          dropoffAddress.trim().length < 5 ||
                           Number(qty[d.id] ?? 1) < 1 ||
                           Number(qty[d.id] ?? 1) >
                             Math.min(user.capacity, d.available)
@@ -1043,6 +1214,7 @@ function DiscoverWorkspace({
                             await run("donations/" + d.id + "/reserve", {
                               quantity: Number(qty[d.id] ?? 1),
                               requestKey: crypto.randomUUID(),
+                              dropoffAddress: dropoffAddress.trim(),
                             })
                           )
                             load();

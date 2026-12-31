@@ -37,6 +37,7 @@ import {
   browse,
   createDonation,
   createDonationGroup,
+  setDropoffAddress,
   generateCustody,
   publish,
   cancelDonation,
@@ -268,6 +269,13 @@ class ApiController {
   ) {
     return assign(await authenticate(r), id);
   }
+  @Post("allocations/:id/dropoff-address") async dropoffAddress(
+    @Req() r: Request,
+    @Param("id") id: string,
+    @Body() b: unknown,
+  ) {
+    return setDropoffAddress(await authenticate(r), id, b);
+  }
   @Post("allocations/:id/custody-code") async custodyCode(
     @Req() r: Request,
     @Param("id") id: string,
@@ -443,6 +451,7 @@ class ApiController {
           quantity: true,
           status: true,
           recipientId: true,
+          dropoffAddress: !donor,
           createdAt: true,
           donation: {
             select: { ...publicDonationSelect, location: true, donorId: true },
