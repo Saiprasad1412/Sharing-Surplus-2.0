@@ -66,7 +66,7 @@ import { googleConfigured, googleStart, googleCallback, googleWebSetup, googleMo
 class ApiController {
   @Get("health") async health() {
     await db.$queryRaw`SELECT 1`;
-    return { ok: true, demo, publicDemo };
+    return { ok: true, demo, publicDemo, authVersion: 2, googleEnabled: googleConfigured(), mobileEnabled };
   }
   @Get("impact") async impact() {
     const [delivered, available, recipients, volunteers] = await Promise.all([

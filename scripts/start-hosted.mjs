@@ -68,6 +68,10 @@ for (let i = 0; i < 60 && !stopping; i++) {
         })
       ).ok
     ) {
+      const auth = await fetch("http://127.0.0.1:4311/api/auth/google/status", { signal: AbortSignal.timeout(2000) });
+      if (!auth.ok) throw new Error("OAuth API not ready");
+      const flags = await auth.json();
+      if (typeof flags.enabled !== "boolean" || typeof flags.mobileEnabled !== "boolean") throw new Error("Unexpected auth readiness response");
       ready = true;
       break;
     }
