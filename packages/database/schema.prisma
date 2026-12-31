@@ -230,3 +230,10 @@ model RecurringSchedule {
   createdAt DateTime @default(now())
   @@index([active,nextAt])
 }
+
+model PhotoAsset {
+  key String @id
+  bytes Bytes
+  size Int
+  createdAt DateTime @default(now())
+}

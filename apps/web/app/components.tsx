@@ -630,7 +630,7 @@ function Home({ user }: { user: User | null }) {
           </figure>
         </div>
         <div className="impact-label">
-          <span className="tag">LOCAL DEMO DATA</span>
+          <span className="tag">DEMO MODE DATA</span>
           <span>Measured from the isolated demonstration database</span>
         </div>
         {err ? <Notice text={err} error /> : <ImpactStats data={impact} />}
@@ -939,7 +939,7 @@ const pages: Record<
       ],
       [
         "Who can join?",
-        "Individual and business donor roles are available for this local preview. Real eligibility requires review.",
+        "Individual and business donor roles are available for this demo preview. Real eligibility requires review.",
       ],
     ],
     cta: ["Create a donor account", "/register/BUSINESS_DONOR"],
@@ -1060,7 +1060,7 @@ const pages: Record<
     sections: [
       [
         "Account support",
-        "Use the workspace incident/report form to record issues in the local demonstration database.",
+        "Use the workspace incident/report form to record issues in the demonstration database.",
       ],
       [
         "Pilot inquiries",
@@ -1084,7 +1084,7 @@ const pages: Record<
       ],
       [
         "Cannot sign in?",
-        "Check your credentials or use the local demo quick sign-ins. External password-reset mail is not configured.",
+        "Check your credentials or use the demo quick sign-ins. External password-reset mail is not configured.",
       ],
     ],
     cta: ["Sign in", "/login"],
@@ -1111,7 +1111,7 @@ const pages: Record<
   },
   terms: {
     label: "TERMS",
-    title: "Local demonstration terms.",
+    title: "Demonstration terms.",
     intro:
       "Do not rely on this site for a real food donation, pickup or consumption decision. All example identities and food are fictional.",
     sections: [
@@ -1229,9 +1229,13 @@ function AuthPage({
   const [email, EM] = useState(""),
     [password, P] = useState("");
   const [demoAllowed, SetDemo] = useState(false);
+  const [publicDemo, SetPublicDemo] = useState(false);
   useEffect(() => {
-    api<{ demo: boolean }>("health")
-      .then((x) => SetDemo(x.demo))
+    api<{ demo: boolean; publicDemo?: boolean }>("health")
+      .then((x) => {
+        SetDemo(x.demo);
+        SetPublicDemo(!!x.publicDemo);
+      })
       .catch(() => SetDemo(false));
   }, []);
   async function submit(e: React.FormEvent<HTMLFormElement>) {
@@ -1289,7 +1293,7 @@ function AuthPage({
           <em>we share.</em>
         </h1>
         <p>
-          One platform. Many helping hands. Join the local preview and discover
+          One platform. Many helping hands. Join the demo preview and discover
           how transparent redistribution works.
         </p>
         <div className="auth-values">
@@ -1303,7 +1307,7 @@ function AuthPage({
             <Truck /> Accountable delivery
           </span>
         </div>
-        <span className="tag">LOCAL DEMO · NOT LIVE FOOD</span>
+        <span className="tag">DEMO MODE · NOT LIVE FOOD</span>
       </div>
       <div className="auth-form panel">
         <span className="eyebrow">
@@ -1315,6 +1319,9 @@ function AuthPage({
             ? "Choose the role that fits you."
             : "Access your Sharing Surplus workspace."}
         </p>
+        {publicDemo && (
+          <Notice text="Hosted demonstration: use only fictional names, email addresses ending @example.invalid, addresses and images. Do not enter real personal information." />
+        )}
         {reservationPath && (
           <Notice text="Sign in as a verified recipient organization to reserve the selected food." />
         )}
@@ -1385,7 +1392,7 @@ function AuthPage({
         </p>
         {!signup && demoAllowed && (
           <div className="demo-box">
-            <span className="eyebrow">LOCAL DEMO ACCOUNTS</span>
+            <span className="eyebrow">DEMO MODE ACCOUNTS</span>
             <p>Choose a role to fill the development login form.</p>
             <div className="demo-buttons">
               {demos.map(([v, l]) => (

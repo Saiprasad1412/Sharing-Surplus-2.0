@@ -14,7 +14,9 @@ import {
 } from "node:crypto";
 import type { Request, Response } from "express";
 import { z } from "zod";
-import { db, demo } from "./db";
+import { db, demo, publicDemo } from "./db";
+export const fixedDemo = (u: Pick<User, "email">) =>
+  demo && u.email.startsWith("demo-") && u.email.endsWith("@example.invalid");
 export function parse<T>(schema: z.ZodType<T>, value: unknown): T {
   const r = schema.safeParse(value);
   if (!r.success)
@@ -96,6 +98,12 @@ export async function register(body: unknown, req: Request) {
     }),
     body,
   );
+  if (publicDemo && !s.email.endsWith("@example.invalid"))
+    throw new BadRequestException(
+      "Hosted demo: use a fictional @example.invalid email, not personal information.",
+    );
+  if (publicDemo && fixedDemo(s))
+    throw new ForbiddenException("Reserved demo email prefix.");
   limit("register:" + req.ip);
   try {
     const u = await db.user.create({
@@ -150,7 +158,7 @@ export async function signIn(body: unknown, req: Request, res: Response) {
   res.cookie(cookieName, token, {
     httpOnly: true,
     sameSite: "strict",
-    secure: process.env.NODE_ENV === "production" && !demo,
+    secure: publicDemo || (process.env.NODE_ENV === "production" && !demo),
     maxAge: 7 * 86400000,
     path: "/",
   });
@@ -193,6 +201,10 @@ export async function sessionSummary(u: User) {
   };
 }
 export async function revokeOthers(u: User, req: Request) {
+  if (publicDemo && fixedDemo(u))
+    throw new ForbiddenException(
+      "Shared demo sessions cannot revoke other visitors’ sessions.",
+    );
   await db.session.deleteMany({
     where: { userId: u.id, tokenHash: { not: sha(req.cookies[cookieName]) } },
   });

@@ -6,6 +6,7 @@
     "apps/*"
   ],
   "scripts": {
+    "start:hosted": "node scripts/start-hosted.mjs",
     "dev": "concurrently -k \"npm run dev -w @surplus/api\" \"npm run dev -w @surplus/web\"",
     "build": "npm run build -w @surplus/api && npm run build -w @surplus/web",
     "typecheck": "npm run typecheck --workspaces",

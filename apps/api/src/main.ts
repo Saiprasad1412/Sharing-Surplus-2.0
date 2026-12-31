@@ -18,9 +18,10 @@ import { json, type Request, type Response, type NextFunction } from "express";
 import cookieParser from "cookie-parser";
 import helmet from "helmet";
 import { z } from "zod";
-import { db, demo } from "./db";
+import { db, demo, publicDemo } from "./db";
 import {
   authenticate,
+  fixedDemo,
   parse,
   register,
   signIn,
@@ -62,7 +63,7 @@ import {
 class ApiController {
   @Get("health") async health() {
     await db.$queryRaw`SELECT 1`;
-    return { ok: true, demo };
+    return { ok: true, demo, publicDemo };
   }
   @Get("impact") async impact() {
     const [delivered, available, recipients, volunteers] = await Promise.all([
@@ -165,12 +166,15 @@ class ApiController {
     return safeUser(
       await db.user.update({
         where: { id: u.id },
-        data: {
-          ...rest,
-          ...(approxLat === undefined && approxLng === undefined
-            ? {}
-            : approximateLocation(approxLat, approxLng)),
-        },
+        data:
+          publicDemo && fixedDemo(u)
+            ? { available: rest.available }
+            : {
+                ...rest,
+                ...(approxLat === undefined && approxLng === undefined
+                  ? {}
+                  : approximateLocation(approxLat, approxLng)),
+              },
       }),
     );
   }
@@ -662,6 +666,10 @@ class ApiController {
         where: { id, role: { not: "ADMIN" } },
       });
       if (!target) throw new NotFoundException("User not found");
+      if (publicDemo && fixedDemo(target))
+        throw new ForbiddenException(
+          "Shared demo accounts cannot be suspended or reconfigured.",
+        );
       await tx.user.update({
         where: { id },
         data: { verification: d.verification, verificationNote: d.note },
@@ -695,6 +703,10 @@ class ApiController {
         where: { id, role: { not: "ADMIN" } },
       });
       if (!target) throw new NotFoundException("User not found");
+      if (publicDemo && fixedDemo(target))
+        throw new ForbiddenException(
+          "Shared demo accounts cannot be suspended or reconfigured.",
+        );
       await tx.user.update({ where: { id }, data: { suspended } });
       if (suspended) await tx.session.deleteMany({ where: { userId: id } });
       await tx.auditLog.create({
@@ -733,13 +745,18 @@ async function main() {
     logger: ["error", "warn", "log"],
     bodyParser: false,
   });
+  if (publicDemo)
+    app.getHttpAdapter().getInstance().set("trust proxy", "loopback");
   app.use(helmet({ contentSecurityPolicy: false }));
   app.use(cookieParser());
   app.use(json({ limit: "1mb" }));
   app.use((req: Request, res: Response, next: NextFunction) => {
     res.setHeader("Cache-Control", "no-store");
     if (!["GET", "HEAD", "OPTIONS"].includes(req.method)) {
-      const allowed = process.env.APP_ORIGIN || "http://127.0.0.1:4310";
+      const allowed =
+        process.env.APP_ORIGIN ||
+        process.env.RENDER_EXTERNAL_URL ||
+        "http://127.0.0.1:4310";
       if (req.headers.origin !== allowed)
         return res.status(403).json({ message: "Request origin not allowed." });
       if (!req.is("application/json"))

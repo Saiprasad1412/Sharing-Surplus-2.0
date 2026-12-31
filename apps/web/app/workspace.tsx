@@ -606,7 +606,7 @@ function DonationForm({
       <div className="notice neutral">
         <ShieldCheck size={18} />{" "}
         <span>
-          Local demonstration only. Use fictional food and addresses. Declared
+          Demonstration only. Use fictional food and addresses. Declared
           preparation and expiry must be consistent.
         </span>
       </div>
@@ -1957,7 +1957,7 @@ export function Workspace({
             <h3>{titles[tab]}</h3>
           </div>
           <div className="bar-actions">
-            <span className="tag muted-tag">LOCAL DEMO</span>
+            <span className="tag muted-tag">DEMO MODE</span>
             <button
               className="icon-btn"
               aria-label="Refresh dashboard"
@@ -2479,7 +2479,7 @@ export function Workspace({
                             onClick={() =>
                               run("admin/users/" + u.id + "/verify", {
                                 verification: "VERIFIED",
-                                note: "Local demonstration approval",
+                                note: "Demonstration approval",
                               })
                             }
                           >
@@ -2493,7 +2493,7 @@ export function Workspace({
                             onClick={() =>
                               run("admin/users/" + u.id + "/verify", {
                                 verification: "REJECTED",
-                                note: "Local demonstration rejection",
+                                note: "Demonstration rejection",
                               })
                             }
                           >

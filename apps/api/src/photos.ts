@@ -1,4 +1,8 @@
-import { BadRequestException, NotFoundException } from "@nestjs/common";
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+} from "@nestjs/common";
 import { createHash } from "node:crypto";
 import { mkdir, writeFile, readFile } from "node:fs/promises";
 import { resolve } from "node:path";
@@ -36,10 +40,32 @@ export async function storePhoto(
       .webp({ quality: 80 })
       .toBuffer();
     const key = createHash("sha256").update(bytes).digest("hex");
-    await mkdir(dir, { recursive: true });
-    await writeFile(resolve(dir, key + ".webp"), bytes, { flag: "w" });
+    if (process.env.PHOTO_STORAGE === "database") {
+      await db.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT pg_advisory_xact_lock(2180311)::text`;
+        if (
+          await tx.photoAsset.findUnique({
+            where: { key },
+            select: { key: true },
+          })
+        )
+          return;
+        const used = await tx.photoAsset.aggregate({ _sum: { size: true } });
+        if ((used._sum.size ?? 0) + bytes.length > 64 * 1024 * 1024)
+          throw new ConflictException(
+            "Demo photo capacity reached. You can donate without a photo.",
+          );
+        await tx.photoAsset.create({
+          data: { key, bytes: Uint8Array.from(bytes), size: bytes.length },
+        });
+      });
+    } else {
+      await mkdir(dir, { recursive: true });
+      await writeFile(resolve(dir, key + ".webp"), bytes, { flag: "w" });
+    }
     return key;
-  } catch {
+  } catch (e) {
+    if (e instanceof ConflictException) throw e;
     throw new BadRequestException(
       "This image could not be decoded safely. Choose another photo.",
     );
@@ -67,6 +93,11 @@ export async function photo(id: string, userId?: string, admin = false) {
   )
     throw new NotFoundException("Photo unavailable.");
   try {
+    const stored = await db.photoAsset.findUnique({
+      where: { key: d.photoKey },
+      select: { bytes: true },
+    });
+    if (stored) return Buffer.from(stored.bytes);
     const bytes = await readFile(resolve(dir, d.photoKey + ".webp"));
     return bytes;
   } catch {

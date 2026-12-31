@@ -1,0 +1,7 @@
+CREATE TABLE "PhotoAsset" (
+ "key" TEXT NOT NULL,
+ "bytes" BYTEA NOT NULL,
+ "size" INTEGER NOT NULL CHECK ("size" > 0),
+ "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ CONSTRAINT "PhotoAsset_pkey" PRIMARY KEY ("key")
+);
