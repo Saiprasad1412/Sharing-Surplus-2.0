@@ -1,0 +1,50 @@
+name: Quality checks
+on:
+  push:
+  pull_request:
+jobs:
+  local-demo:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: surplus_ci
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s --health-timeout 5s --health-retries 5
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+      DATABASE_URL: postgresql://postgres@127.0.0.1:5432/surplus_ci
+      DEMO_MODE: "true"
+      APP_ORIGIN: http://127.0.0.1:4310
+      API_PORT: "4311"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: |
+          printf 'DATABASE_URL=%s\nDEMO_MODE=true\nAPP_ORIGIN=http://127.0.0.1:4310\nAPI_PORT=4311\n' "$DATABASE_URL" > .env
+          npm ci
+          npm run generate
+          npm run migrate
+          npm run seed
+          npm run typecheck
+          npm run lint
+          npm run build
+      - run: |
+          npm run start -w @surplus/api > api-ci.log 2>&1 &
+          npm run start -w @surplus/web > web-ci.log 2>&1 &
+          for i in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:4311/api/health && curl -fsS http://127.0.0.1:4310/ >/dev/null; then break; fi
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:4311/api/health
+          npm run test
+          npx playwright install --with-deps chromium
+          npm run e2e

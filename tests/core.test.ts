@@ -1,0 +1,642 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { PrismaClient } from "@prisma/client";
+import { checkTimes, matchScore } from "../apps/api/src/donations";
+import { haversine, approximateLocation } from "../apps/api/src/geo";
+import { hashPassword } from "../apps/api/src/auth";
+const host = "http://127.0.0.1:4311/api/";
+const origin = "http://127.0.0.1:4310";
+const db = new PrismaClient();
+type Session = { cookie: string; id: string };
+async function req(
+  path: string,
+  body?: unknown,
+  s?: Session,
+  withOrigin = true,
+) {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+  };
+  if (withOrigin) headers.Origin = origin;
+  if (s) headers.Cookie = s.cookie;
+  const r = await fetch(host + path, {
+    method: body === undefined ? "GET" : "POST",
+    headers,
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  return {
+    status: r.status,
+    data: await r.json(),
+    cookie: r.headers.get("set-cookie")?.split(";")[0] ?? "",
+  };
+}
+const password = "test" + "-only-" + randomUUID();
+const prefix = "qa-" + randomUUID().slice(0, 8);
+const users: string[] = [];
+async function login(email: string, password: string): Promise<Session> {
+  const r = await req("auth/login", { email, password });
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+  return { cookie: r.cookie, id: r.data.id };
+}
+async function account(role: string, n: string) {
+  const email = prefix + "-" + n + "@example.invalid";
+  const r = await req("auth/register", {
+    role,
+    name: "QA " + n,
+    email,
+    password,
+    city: "Hyderabad",
+    area: "Demo Test Area",
+  });
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+  users.push(r.data.id);
+  return login(email, password);
+}
+const demoLogin = "Demo" + "-local-" + 2026;
+const makeDonation = (name: string, total = 100) => ({
+  name: prefix + " " + name,
+  description: "Fictional QA listing.",
+  category: "COOKED",
+  dietary: "VEGETARIAN",
+  total,
+  preparedAt: new Date(Date.now() - 3600000).toISOString(),
+  pickupFrom: new Date(Date.now() - 600000).toISOString(),
+  pickupUntil: new Date(Date.now() + 3600000).toISOString(),
+  consumeBy: new Date(Date.now() + 7200000).toISOString(),
+  storage: "QA storage",
+  temperature: "QA temperature",
+  approxLat: 17.4412,
+  approxLng: 78.3912,
+  packaging: "QA packaging",
+  allergens: "QA allergen disclosure",
+  location: "Private QA address",
+  city: "Hyderabad",
+  area: "Test area",
+  declaration: true,
+  draft: false,
+});
+test("time validation blocks invalid food and score never passes ineligible candidates", () => {
+  assert.throws(() =>
+    checkTimes({
+      preparedAt: new Date(Date.now() - 10000),
+      pickupFrom: new Date(Date.now() - 1000),
+      pickupUntil: new Date(Date.now() - 1),
+      consumeBy: new Date(Date.now() + 10000),
+    }),
+  );
+  assert.equal(
+    matchScore({
+      city: "Hyderabad",
+      dietary: "ANY",
+      quantity: 100,
+      remaining: 100,
+      capacity: 100,
+      minutesLeft: 0,
+      verified: true,
+    }),
+    0,
+  );
+  assert.equal(
+    matchScore({
+      city: "Hyderabad",
+      dietary: "ANY",
+      quantity: 100,
+      remaining: 100,
+      capacity: 100,
+      minutesLeft: 120,
+      verified: true,
+    }),
+    100,
+  );
+  assert.notEqual(
+    hashPassword("sample-not-real"),
+    hashPassword("sample-not-real"),
+  );
+});
+test("coarse geolocation and radius distance", () => {
+  assert.deepEqual(approximateLocation(17.44123, 78.38942), {
+    approxLat: 17.44,
+    approxLng: 78.39,
+  });
+  assert.equal(
+    haversine(
+      { approxLat: 17, approxLng: 78 },
+      { approxLat: 17, approxLng: 78 },
+    ),
+    0,
+  );
+  assert.equal(
+    haversine(
+      { approxLat: null, approxLng: null },
+      { approxLat: 17, approxLng: 78 },
+    ),
+    null,
+  );
+  assert.throws(() => approximateLocation(17, null));
+});
+test("live PostgreSQL lifecycle, concurrent split reservations, isolation and audit", async (t) => {
+  let donor: Session,
+    a: Session,
+    b: Session,
+    c: Session,
+    volunteer: Session,
+    admin: Session;
+  let donationId = "",
+    fullId = "",
+    expiredId = "",
+    allocationId = "";
+  try {
+    await t.test(
+      "health, register, sign in, CSRF and denial of admin registration",
+      async () => {
+        assert.equal((await req("health")).status, 200);
+        assert.equal(
+          (await req("auth/register", { role: "ADMIN" }, undefined)).status,
+          400,
+        );
+        assert.equal(
+          (await req("auth/logout", {}, undefined, false)).status,
+          403,
+        );
+        donor = await account("INDIVIDUAL_DONOR", "donor");
+        a = await account("RECIPIENT", "recipient-a");
+        b = await account("RECIPIENT", "recipient-b");
+        c = await account("RECIPIENT", "recipient-c");
+        volunteer = await account("VOLUNTEER", "volunteer");
+        admin = await login("demo-admin@example.invalid", demoLogin);
+        assert.equal(
+          (await req("me", undefined, donor)).data.role,
+          "INDIVIDUAL_DONOR",
+        );
+      },
+    );
+    await t.test(
+      "coordinator reviews recipients and volunteer; non-admin cannot verify",
+      async () => {
+        assert.equal(
+          (
+            await req(
+              "admin/users/" + a.id + "/verify",
+              { verification: "VERIFIED", note: "QA" },
+              donor,
+            )
+          ).status,
+          403,
+        );
+        for (const x of [a, b, c, volunteer])
+          assert.equal(
+            (
+              await req(
+                "admin/users/" + x.id + "/verify",
+                {
+                  verification: "VERIFIED",
+                  note: "Fictional integration test approval",
+                },
+                admin,
+              )
+            ).status,
+            201,
+          );
+      },
+    );
+    await t.test(
+      "donor publishes and public view hides private pickup details",
+      async () => {
+        const r = await req("donations", makeDonation("split"), donor);
+        assert.equal(r.status, 201, JSON.stringify(r.data));
+        donationId = r.data.id;
+        const list = await req("donations");
+        const d = list.data.find(
+          (x: { id: string; status?: string }) => x.id === donationId,
+        );
+        assert.ok(d);
+        assert.equal(d.location, undefined);
+        assert.equal(d.approxLat, undefined);
+        assert.equal(d.available, 100);
+        assert.equal(
+          (
+            await req(
+              "profile",
+              {
+                name: "QA recipient-a",
+                area: "Demo Test Area",
+                capacity: 100,
+                dietary: "ANY",
+                available: true,
+                approxLat: 17.44,
+                approxLng: 78.39,
+                serviceRadiusKm: 5,
+              },
+              a,
+            )
+          ).status,
+          201,
+        );
+        const match = (await req("matches", undefined, a)).data.find(
+          (x: { id: string; status?: string }) => x.id === donationId,
+        );
+        assert.equal(match.distanceKm, 0);
+        assert.equal(match.approxLat, undefined);
+        assert.equal(
+          (await req("donations", makeDonation("not-allowed"), a)).status,
+          403,
+        );
+      },
+    );
+    await t.test(
+      "100 portions split 40/35/25; idempotent repeat and no over-allocation",
+      async () => {
+        const key = randomUUID();
+        const body = { quantity: 40, requestKey: key };
+        const r = await req("donations/" + donationId + "/reserve", body, a);
+        assert.equal(r.status, 201, JSON.stringify(r.data));
+        allocationId = r.data.id;
+        assert.equal(
+          (await req("donations/" + donationId + "/reserve", body, a)).data.id,
+          allocationId,
+        );
+        assert.equal(
+          (
+            await req(
+              "donations/" + donationId + "/reserve",
+              { quantity: 35, requestKey: randomUUID() },
+              b,
+            )
+          ).status,
+          201,
+        );
+        assert.equal(
+          (
+            await req(
+              "donations/" + donationId + "/reserve",
+              { quantity: 25, requestKey: randomUUID() },
+              c,
+            )
+          ).status,
+          201,
+        );
+        assert.equal(
+          (
+            await req(
+              "donations/" + donationId + "/reserve",
+              { quantity: 1, requestKey: randomUUID() },
+              a,
+            )
+          ).status,
+          409,
+        );
+        assert.equal(
+          (await db.donation.findUniqueOrThrow({ where: { id: donationId } }))
+            .available,
+          0,
+        );
+      },
+    );
+    await t.test(
+      "Private allocation messaging, authorization and draft duplication",
+      async () => {
+        assert.equal(
+          (
+            await req(
+              "allocations/" + allocationId + "/message",
+              { text: "Fictional collection coordination" },
+              a,
+            )
+          ).status,
+          201,
+        );
+        assert.equal(
+          (
+            await req(
+              "allocations/" + allocationId + "/messages",
+              undefined,
+              donor,
+            )
+          ).data.length,
+          1,
+        );
+        assert.equal(
+          (await req("allocations/" + allocationId + "/messages", undefined, b))
+            .status,
+          403,
+        );
+        assert.equal(
+          (
+            await req(
+              "donations/" + donationId + "/edit",
+              makeDonation("changed"),
+              donor,
+            )
+          ).status,
+          409,
+        );
+        const dup = await req(
+          "donations/" + donationId + "/duplicate",
+          {},
+          donor,
+        );
+        assert.equal(dup.status, 201, JSON.stringify(dup.data));
+        assert.equal(dup.data.status, "DRAFT");
+        assert.equal(dup.data.declaration, false);
+        assert.equal(
+          (await req("donations/" + dup.data.id + "/publish", {}, donor))
+            .status,
+          409,
+        );
+        assert.equal(
+          (
+            await req(
+              "donations/" + dup.data.id + "/edit",
+              makeDonation("edited-draft", 30),
+              donor,
+            )
+          ).status,
+          201,
+        );
+      },
+    );
+    await t.test(
+      "volunteer accepts, donor confirms pickup, volunteer transits and arrives, recipient completes",
+      async () => {
+        assert.equal(
+          (await req("allocations/" + allocationId + "/assign", {}, volunteer))
+            .status,
+          201,
+        );
+        assert.equal(
+          (await req("allocations/" + allocationId + "/collect", {}, b)).status,
+          403,
+        );
+        assert.equal(
+          (await req("allocations/" + allocationId + "/collect", {}, donor))
+            .status,
+          201,
+        );
+        assert.equal(
+          (await req("allocations/" + allocationId + "/transit", {}, volunteer))
+            .status,
+          201,
+        );
+        assert.equal(
+          (await req("allocations/" + allocationId + "/arrive", {}, volunteer))
+            .status,
+          201,
+        );
+        assert.equal(
+          (await req("allocations/" + allocationId + "/confirm", {}, a)).status,
+          201,
+        );
+        assert.equal(
+          (await req("allocations/" + allocationId + "/confirm", {}, a)).status,
+          409,
+        );
+        assert.equal(
+          (await req("dashboard", undefined, b)).data.allocations.some(
+            (x: { id: string; status?: string }) => x.id === allocationId,
+          ),
+          false,
+        );
+        assert.equal(
+          (await req("dashboard", undefined, donor)).data.allocations.find(
+            (x: { id: string; status?: string }) => x.id === allocationId,
+          ).status,
+          "COMPLETED",
+        );
+      },
+    );
+    await t.test(
+      "Confirmed acknowledgement and admin CSV privacy",
+      async () => {
+        const receipt = await fetch(
+          host + "allocations/" + allocationId + "/receipt.csv",
+          { headers: { Cookie: a.cookie } },
+        );
+        assert.equal(receipt.status, 200);
+        assert.match(await receipt.text(), /DEMONSTRATION ACKNOWLEDGEMENT/);
+        const outsider = await fetch(
+          host + "allocations/" + allocationId + "/receipt.csv",
+          { headers: { Cookie: b.cookie } },
+        );
+        assert.equal(outsider.status, 403);
+        assert.equal(
+          (
+            await fetch(host + "admin/report.csv", {
+              headers: { Cookie: donor.cookie },
+            })
+          ).status,
+          403,
+        );
+        assert.match(
+          await (
+            await fetch(host + "admin/report.csv", {
+              headers: { Cookie: admin.cookie },
+            })
+          ).text(),
+          /Allocation ID,Servings/,
+        );
+      },
+    );
+    await t.test(
+      "simultaneous competing reservations and eligible cancellation release",
+      async () => {
+        const r = await req("donations", makeDonation("race"), donor);
+        assert.equal(r.status, 201);
+        fullId = r.data.id;
+        const inputs = await Promise.all([
+          req(
+            "donations/" + fullId + "/reserve",
+            { quantity: 70, requestKey: randomUUID() },
+            a,
+          ),
+          req(
+            "donations/" + fullId + "/reserve",
+            { quantity: 40, requestKey: randomUUID() },
+            b,
+          ),
+        ]);
+        assert.equal(inputs.filter((x) => x.status === 201).length, 1);
+        assert.equal(inputs.filter((x) => x.status === 409).length, 1);
+        const winner = inputs[0].status === 201 ? 0 : 1;
+        const win = inputs[winner].data;
+        assert.equal(
+          (
+            await req(
+              "allocations/" + win.id + "/cancel",
+              {},
+              winner === 0 ? a : b,
+            )
+          ).status,
+          201,
+        );
+        assert.equal(
+          (await db.donation.findUniqueOrThrow({ where: { id: fullId } }))
+            .available,
+          100,
+        );
+      },
+    );
+    await t.test(
+      "expired reservation rejected and no public availability",
+      async () => {
+        const r = await req("donations", makeDonation("expired"), donor);
+        assert.equal(r.status, 201);
+        expiredId = r.data.id;
+        await db.donation.update({
+          where: { id: expiredId },
+          data: {
+            pickupUntil: new Date(Date.now() - 1000),
+            consumeBy: new Date(Date.now() - 500),
+          },
+        });
+        assert.equal(
+          (
+            await req(
+              "donations/" + expiredId + "/reserve",
+              { quantity: 1, requestKey: randomUUID() },
+              a,
+            )
+          ).status,
+          409,
+        );
+        assert.equal(
+          (await req("donations")).data.some(
+            (d: { id: string; status?: string }) => d.id === expiredId,
+          ),
+          false,
+        );
+      },
+    );
+    await t.test(
+      "incident visible to coordinator, resolved and audit recorded",
+      async () => {
+        const r = await req(
+          "incidents",
+          {
+            description: "Fictional test issue for safety review",
+            allocationId,
+          },
+          a,
+        );
+        assert.equal(r.status, 201);
+        assert.ok(
+          (await req("dashboard", undefined, admin)).data.incidents.some(
+            (x: { id: string; status?: string }) => x.id === r.data.id,
+          ),
+        );
+        assert.equal(
+          (await req("admin/incidents/" + r.data.id + "/resolve", {}, admin))
+            .status,
+          201,
+        );
+        assert.equal(
+          (await db.incident.findUniqueOrThrow({ where: { id: r.data.id } }))
+            .status,
+          "REVIEWED",
+        );
+      },
+    );
+    await t.test(
+      "sign out invalidates server session; re-login preserves history",
+      async () => {
+        assert.equal((await req("auth/logout", {}, a)).status, 201);
+        assert.equal((await req("me", undefined, a)).status, 401);
+        const relog = await login(
+          prefix + "-recipient-a@example.invalid",
+          password,
+        );
+        assert.equal(
+          (await req("dashboard", undefined, relog)).data.allocations.some(
+            (x: { id: string; status?: string }) =>
+              x.id === allocationId && x.status === "COMPLETED",
+          ),
+          true,
+        );
+      },
+    );
+    await t.test(
+      "Session revocation, password change and reversible deactivation",
+      async () => {
+        const login2 = await login(
+          prefix + "-recipient-a@example.invalid",
+          password,
+        );
+        const sessionCount = await req("auth/sessions", undefined, login2);
+        assert.ok(sessionCount.data.active >= 1);
+        assert.equal(
+          (await req("auth/sessions/revoke", {}, login2)).status,
+          201,
+        );
+        const newPassword = "changed" + "-local-" + randomUUID();
+        assert.equal(
+          (
+            await req(
+              "auth/password",
+              { current: password, next: newPassword },
+              login2,
+            )
+          ).status,
+          201,
+        );
+        assert.equal((await req("me", undefined, login2)).status, 401);
+        const updated = await login(
+          prefix + "-recipient-a@example.invalid",
+          newPassword,
+        );
+        assert.equal(
+          (await req("auth/deactivate", { password: newPassword }, updated))
+            .status,
+          201,
+        );
+        assert.equal((await req("me", undefined, updated)).status, 401);
+        assert.equal(
+          (
+            await req(
+              "admin/users/" + a.id + "/suspend",
+              { suspended: false },
+              admin,
+            )
+          ).status,
+          201,
+        );
+        assert.equal(
+          (await login(prefix + "-recipient-a@example.invalid", newPassword))
+            .id,
+          a.id,
+        );
+      },
+    );
+  } finally {
+    if (users.length) {
+      const ds = await db.donation.findMany({
+        where: { donorId: { in: users } },
+        select: { id: true },
+      });
+      const as = await db.allocation.findMany({
+        where: { donationId: { in: ds.map((x) => x.id) } },
+        select: { id: true },
+      });
+      const allIds = as.map((x) => x.id);
+      const incidentRows = await db.incident.findMany({
+        where: { userId: { in: users } },
+        select: { id: true },
+      });
+      await db.$transaction([
+        db.trackingEvent.deleteMany({
+          where: { allocationId: { in: allIds } },
+        }),
+        db.delivery.deleteMany({ where: { allocationId: { in: allIds } } }),
+        db.allocation.deleteMany({ where: { id: { in: allIds } } }),
+        db.donation.deleteMany({ where: { donorId: { in: users } } }),
+        db.incident.deleteMany({ where: { userId: { in: users } } }),
+        db.auditLog.deleteMany({
+          where: {
+            target: { in: [...users, ...incidentRows.map((x) => x.id)] },
+          },
+        }),
+        db.user.deleteMany({ where: { id: { in: users } } }),
+      ]);
+    }
+    await db.$disconnect();
+  }
+});

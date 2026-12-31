@@ -1,0 +1,35 @@
+{
+  "name": "sharing-surplus-2",
+  "version": "0.1.0",
+  "private": true,
+  "workspaces": [
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "concurrently -k \"npm run dev -w @surplus/api\" \"npm run dev -w @surplus/web\"",
+    "build": "npm run build -w @surplus/api && npm run build -w @surplus/web",
+    "typecheck": "npm run typecheck --workspaces",
+    "test": "node --env-file=.env --import tsx --test tests/core.test.ts",
+    "generate": "prisma generate --schema packages/database/schema.prisma",
+    "migrate": "prisma migrate deploy --schema packages/database/schema.prisma",
+    "seed": "node --env-file=.env --import tsx scripts/seed.ts",
+    "e2e": "node --env-file=.env node_modules/@playwright/test/cli.js test",
+    "lint": "eslint apps packages tests scripts --max-warnings=0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.56.1",
+    "@types/node": "^20.19.0",
+    "concurrently": "^9.2.1",
+    "eslint": "^9.39.5",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "node": "^22.24.0",
+    "prisma": "6.19.3",
+    "tsx": "^4.21.0",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.79.0"
+  },
+  "dependencies": {
+    "@prisma/client": "6.19.3",
+    "zod": "^4.1.0"
+  }
+}

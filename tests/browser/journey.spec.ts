@@ -1,0 +1,324 @@
+import { test, expect, type Page } from "@playwright/test";
+import { PrismaClient } from "@prisma/client";
+import { randomUUID } from "node:crypto";
+const db = new PrismaClient();
+const base = "http://127.0.0.1:4310";
+async function signIn(page: Page, role: string) {
+  await page.goto(base + "/login");
+  await page.getByRole("button", { name: role, exact: true }).click();
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page.getByRole("heading", { name: /Welcome/ })).toBeVisible({
+    timeout: 30000,
+  });
+}
+test("homepage, navigation, responsive and dark theme", async ({ page }) => {
+  await page.goto("/");
+  await expect(
+    page.getByRole("heading", { name: "A little surplus. A lot of good." }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Available servings", { exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Toggle theme" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await page.getByRole("button", { name: "Toggle theme" }).click();
+  for (const path of [
+    "/about",
+    "/mission",
+    "/how-it-works",
+    "/discover",
+    "/impact",
+    "/donate",
+    "/request",
+    "/volunteer",
+    "/partner",
+    "/safety",
+    "/resources",
+    "/contact",
+    "/help",
+    "/privacy",
+    "/terms",
+    "/login",
+    "/register",
+  ]) {
+    await page.goto(path);
+    await expect(page.locator("main h1")).toBeVisible();
+    expect(await page.locator("main h1").innerText()).not.toContain(
+      "Page not found",
+    );
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  await expect(
+    page.getByRole("heading", { name: "A little surplus. A lot of good." }),
+  ).toBeVisible();
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  ).toBeTruthy();
+  await page.getByRole("button", { name: "Toggle navigation" }).click();
+  await expect(
+    page.getByRole("link", { name: "How it works", exact: true }).first(),
+  ).toBeVisible();
+});
+test("donor → recipient → volunteer → verified completion using browser", async ({
+  browser,
+}) => {
+  const prefix = "Browser QA " + randomUUID().slice(0, 8);
+  const donorCtx = await browser.newContext({
+      geolocation: { latitude: 17.4412, longitude: 78.3912 },
+      permissions: ["geolocation"],
+    }),
+    recCtx = await browser.newContext(),
+    volCtx = await browser.newContext();
+  const donor = await donorCtx.newPage(),
+    rec = await recCtx.newPage(),
+    vol = await volCtx.newPage();
+  try {
+    await signIn(donor, "Donor");
+    await donor
+      .getByRole("button", { name: "New donation", exact: true })
+      .click();
+    await donor.getByLabel("Food name", { exact: true }).fill(prefix);
+    await donor
+      .getByLabel("Description", { exact: true })
+      .fill("Fictional browser test listing");
+    await donor.getByLabel("Estimated servings").fill("100");
+    await donor.getByLabel("Storage and handling").fill("Demo storage");
+    await donor
+      .getByLabel("Recorded temperature / condition")
+      .fill("Demo only");
+    await donor.getByLabel("Packaging condition").fill("Demo packaging");
+    await donor
+      .getByLabel("Allergens (or explicitly unknown)")
+      .fill("Demo allergens");
+    await donor
+      .getByLabel("Private pickup address")
+      .fill("Fictional QA pickup location");
+    await donor.getByRole("button", { name: "Use my location" }).click();
+    await expect(donor.getByLabel("Approximate latitude")).toHaveValue("17.44");
+    await donor
+      .getByLabel("Food photograph")
+      .setInputFiles("apps/web/public/hero.jpg");
+    await expect(donor.getByAltText("Food photo preview")).toBeVisible();
+    await donor.getByRole("checkbox", { name: /I declare/ }).check();
+    await donor.getByRole("button", { name: "Publish donation" }).click();
+    await expect(donor.getByRole("heading", { name: prefix })).toBeVisible({
+      timeout: 30000,
+    });
+    await expect(donor.getByAltText("Food photo: " + prefix)).toBeVisible();
+    await signIn(rec, "Recipient A");
+    await rec
+      .locator(".sidebar")
+      .getByRole("button", { name: "Find food", exact: true })
+      .click();
+    await rec.getByPlaceholder("Search available food").fill(prefix);
+    const card = rec.locator(".donation-card").filter({ hasText: prefix });
+    await expect(card).toBeVisible();
+    await card.getByRole("spinbutton").fill("40");
+    await card.getByRole("button", { name: "Reserve" }).click();
+    await expect(
+      rec.getByText("Saved successfully.", { exact: true }),
+    ).toContainText("Saved");
+    await rec.getByRole("button", { name: "Delivery tracking" }).click();
+    await expect(rec.getByRole("heading", { name: prefix })).toBeVisible();
+    await rec
+      .locator(".tracking-card")
+      .filter({ hasText: prefix })
+      .getByText("Private allocation messages", { exact: true })
+      .click();
+    await rec
+      .getByRole("textbox", { name: "Allocation message" })
+      .fill("Fictional pickup coordination");
+    await rec.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(
+      rec.getByText("Fictional pickup coordination", { exact: true }),
+    ).toBeVisible();
+    await signIn(vol, "Volunteer");
+    await vol.getByRole("button", { name: "Available pickups" }).click();
+    const job = vol.locator(".donation-card").filter({ hasText: prefix });
+    await expect(job).toBeVisible();
+    await job.getByRole("button", { name: "Accept pickup" }).click();
+    await expect(
+      vol.getByText("Saved successfully.", { exact: true }),
+    ).toContainText("Saved");
+    await donor.getByRole("button", { name: "Delivery tracking" }).click();
+    await donor.getByRole("button", { name: "Refresh dashboard" }).click();
+    const track = donor.locator(".tracking-card").filter({ hasText: prefix });
+    await expect(track).toBeVisible();
+    await track.getByRole("button", { name: "Confirm collection" }).click();
+    await expect(track).toContainText("Collected");
+    await vol.getByRole("button", { name: "My deliveries" }).click();
+    await vol.getByRole("button", { name: "Refresh dashboard" }).click();
+    const vtrack = vol.locator(".tracking-card").filter({ hasText: prefix });
+    await vtrack.getByRole("button", { name: "Start transit" }).click();
+    await vtrack.getByRole("button", { name: "Mark arrived" }).click();
+    await expect(vtrack).toContainText("Delivered");
+    await rec.getByRole("button", { name: "Refresh dashboard" }).click();
+    const rtrack = rec.locator(".tracking-card").filter({ hasText: prefix });
+    await rtrack.getByRole("button", { name: "Confirm delivery" }).click();
+    await expect(rtrack.locator(".tag")).toHaveText("Completed");
+    await rec.reload();
+    await expect(rec.getByRole("heading", { name: /Welcome/ })).toBeVisible();
+    await rec.getByRole("button", { name: "Delivery tracking" }).click();
+    await expect(
+      rec.locator(".tracking-card").filter({ hasText: prefix }).locator(".tag"),
+    ).toHaveText("Completed");
+    await rec.setViewportSize({ width: 390, height: 844 });
+    expect(
+      await rec.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBeTruthy();
+  } finally {
+    await Promise.all([donorCtx.close(), recCtx.close(), volCtx.close()]);
+    const d = await db.donation.findFirst({ where: { name: prefix } });
+    if (d) {
+      const as = await db.allocation.findMany({
+        where: { donationId: d.id },
+        select: { id: true },
+      });
+      const ids = as.map((x) => x.id);
+      await db.$transaction([
+        db.trackingEvent.deleteMany({ where: { allocationId: { in: ids } } }),
+        db.delivery.deleteMany({ where: { allocationId: { in: ids } } }),
+        db.allocation.deleteMany({ where: { id: { in: ids } } }),
+        db.notification.deleteMany({ where: { text: { contains: prefix } } }),
+        db.donation.delete({ where: { id: d.id } }),
+      ]);
+    }
+    await db.$disconnect();
+  }
+});
+
+test("registration, coordinator verification, request and incident review through UI", async ({
+  browser,
+}) => {
+  const token = randomUUID().slice(0, 8),
+    name = "Browser NGO " + token,
+    email = "browser-ngo-" + token + "@example.invalid",
+    pw = "Local" + "-only-" + token;
+  const rc = await browser.newContext(),
+    ac = await browser.newContext();
+  const recipient = await rc.newPage(),
+    admin = await ac.newPage();
+  try {
+    await recipient.goto(base + "/register/RECIPIENT");
+    await recipient.getByLabel("Full name or organization").fill(name);
+    await recipient.getByLabel("Local area").fill("Demo area");
+    await recipient.getByLabel("Email", { exact: true }).fill(email);
+    await recipient.getByLabel("Password", { exact: true }).fill(pw);
+    await recipient
+      .getByRole("button", { name: "Create account", exact: true })
+      .click();
+    await expect(
+      recipient.getByRole("heading", { name: "Sign in", exact: true }),
+    ).toBeVisible();
+    await recipient.getByLabel("Email", { exact: true }).fill(email);
+    await recipient.getByLabel("Password", { exact: true }).fill(pw);
+    await recipient
+      .getByRole("button", { name: "Sign in", exact: true })
+      .click();
+    await expect(
+      recipient.getByRole("heading", { name: /Welcome/ }),
+    ).toBeVisible();
+    await expect(recipient.locator(".workspace-heading .tag")).toContainText(
+      "Pending",
+    );
+    await signIn(admin, "Coordinator");
+    await admin
+      .getByRole("button", { name: "Account verification", exact: true })
+      .click();
+    const row = admin.locator(".admin-row").filter({ hasText: name });
+    await expect(row).toBeVisible();
+    await row.getByRole("button", { name: "Approve demo" }).click();
+    await expect(row).toContainText("VERIFIED");
+    await recipient.getByRole("button", { name: "Refresh dashboard" }).click();
+    await expect(recipient.locator(".workspace-heading .tag")).toContainText(
+      "Demo verified",
+    );
+    await recipient.getByRole("button", { name: "Food requests" }).click();
+    await recipient.getByLabel("Servings needed").fill("30");
+    await recipient.getByRole("button", { name: "Publish request" }).click();
+    await expect(
+      recipient.getByText("30 servings · Any", { exact: true }),
+    ).toBeVisible();
+    await recipient.getByRole("button", { name: "Safety & support" }).click();
+    await recipient
+      .getByLabel("Describe the issue")
+      .fill("Fictional incident " + token);
+    await recipient
+      .getByRole("button", { name: "Submit local report" })
+      .click();
+    await expect(
+      recipient.getByText("Fictional incident " + token, { exact: true }),
+    ).toBeVisible();
+    await admin.getByRole("button", { name: "Safety & support" }).click();
+    await admin.getByRole("button", { name: "Refresh dashboard" }).click();
+    const incident = admin
+      .locator(".row")
+      .filter({ hasText: "Fictional incident " + token });
+    await expect(incident).toBeVisible();
+    await incident.getByRole("button", { name: "Mark reviewed" }).click();
+    await expect(incident).toContainText("REVIEWED");
+    await admin.getByRole("button", { name: "Audit log" }).click();
+    await expect(
+      admin.getByText("Incident reviewed", { exact: true }).first(),
+    ).toBeVisible();
+  } finally {
+    await Promise.all([rc.close(), ac.close()]);
+    const u = await db.user.findUnique({ where: { email } });
+    if (u) {
+      const incidents = await db.incident.findMany({
+        where: { userId: u.id },
+        select: { id: true },
+      });
+      await db.$transaction([
+        db.auditLog.deleteMany({
+          where: { target: { in: [u.id, ...incidents.map((x) => x.id)] } },
+        }),
+        db.incident.deleteMany({ where: { userId: u.id } }),
+        db.foodRequest.deleteMany({ where: { recipientId: u.id } }),
+        db.user.delete({ where: { id: u.id } }),
+      ]);
+    }
+    await db.$disconnect();
+  }
+});
+test("PWA offline fallback never caches private API or pages", async ({
+  browser,
+}) => {
+  const ctx = await browser.newContext();
+  try {
+    const page = await ctx.newPage();
+    await page.goto(base + "/");
+    await page.evaluate(async () => {
+      await navigator.serviceWorker.ready;
+    });
+    await page.waitForFunction(
+      () => navigator.serviceWorker.controller !== null,
+    );
+    const cached = await page.evaluate(async () => {
+      const entries = await caches
+        .open("surplus-offline-v1")
+        .then((c) => c.keys());
+      return entries.map((r) => new URL(r.url).pathname).sort();
+    });
+    expect(cached).toEqual(["/logo.svg", "/offline.html"]);
+    await ctx.setOffline(true);
+    await page.goto(base + "/discover?offline-test=1");
+    await expect(
+      page.getByRole("heading", { name: "You're offline." }),
+    ).toBeVisible();
+    await expect(
+      page.getByText(
+        "No donation, pickup or reservation was submitted offline.",
+        { exact: false },
+      ),
+    ).toBeVisible();
+    await ctx.setOffline(false);
+  } finally {
+    await ctx.close();
+  }
+});

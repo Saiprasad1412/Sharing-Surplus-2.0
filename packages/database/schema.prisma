@@ -1,0 +1,201 @@
+generator client {
+  provider = "prisma-client-js"
+}
+datasource db {
+  provider = "postgresql"
+  url = env("DATABASE_URL")
+}
+enum Role {
+  INDIVIDUAL_DONOR
+  BUSINESS_DONOR
+  RECIPIENT
+  VOLUNTEER
+  ADMIN
+}
+enum Verification {
+  PENDING
+  VERIFIED
+  REJECTED
+}
+enum DonationStatus {
+  DRAFT
+  PUBLISHED
+  CANCELLED
+}
+enum AllocationStatus {
+  RESERVED
+  ASSIGNED
+  COLLECTED
+  IN_TRANSIT
+  DELIVERED
+  COMPLETED
+  CANCELLED
+  REJECTED
+  DISPUTED
+}
+enum DeliveryStatus {
+  AWAITING_VOLUNTEER
+  ASSIGNED
+  COLLECTED
+  IN_TRANSIT
+  DELIVERED
+  CONFIRMED
+  CANCELLED
+  DISPUTED
+}
+model User {
+  id String @id @default(uuid())
+  name String
+  email String @unique
+  passwordHash String
+  role Role
+  verification Verification @default(PENDING)
+  city String
+  area String
+  capacity Int @default(100)
+  approxLat Float?
+  approxLng Float?
+  serviceRadiusKm Int @default(20)
+  dietary String @default("ANY")
+  available Boolean @default(true)
+  suspended Boolean @default(false)
+  verificationNote String?
+  createdAt DateTime @default(now())
+  sessions Session[]
+  donations Donation[]
+  allocations Allocation[]
+  deliveries Delivery[]
+  requests FoodRequest[]
+  notifications Notification[]
+  incidents Incident[]
+  audits AuditLog[]
+  messages Message[]
+}
+model Session {
+  tokenHash String @id
+  userId String
+  user User @relation(fields:[userId],references:[id],onDelete:Cascade)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  @@index([userId,expiresAt])
+}
+model Donation {
+  id String @id @default(uuid())
+  donorId String
+  donor User @relation(fields:[donorId],references:[id])
+  name String
+  description String
+  category String
+  dietary String
+  total Int
+  available Int
+  preparedAt DateTime
+  pickupFrom DateTime
+  pickupUntil DateTime
+  consumeBy DateTime
+  storage String
+  temperature String
+  packaging String
+  allergens String
+  batch String?
+  location String
+  city String
+  area String
+  approxLat Float?
+  approxLng Float?
+  photoKey String?
+  declaration Boolean
+  status DonationStatus @default(DRAFT)
+  createdAt DateTime @default(now())
+  allocations Allocation[]
+  @@index([status,city,pickupUntil])
+  @@index([donorId])
+}
+model Allocation {
+  id String @id @default(uuid())
+  donationId String
+  donation Donation @relation(fields:[donationId],references:[id])
+  recipientId String
+  recipient User @relation(fields:[recipientId],references:[id])
+  quantity Int
+  status AllocationStatus @default(RESERVED)
+  requestKey String @unique
+  createdAt DateTime @default(now())
+  delivery Delivery?
+  events TrackingEvent[]
+  messages Message[]
+  @@index([donationId,status])
+  @@index([recipientId,status])
+}
+model Delivery {
+  id String @id @default(uuid())
+  allocationId String @unique
+  allocation Allocation @relation(fields:[allocationId],references:[id])
+  volunteerId String?
+  volunteer User? @relation(fields:[volunteerId],references:[id])
+  status DeliveryStatus @default(AWAITING_VOLUNTEER)
+  updatedAt DateTime @updatedAt
+  @@index([volunteerId,status])
+}
+model TrackingEvent {
+  id String @id @default(uuid())
+  allocationId String
+  allocation Allocation @relation(fields:[allocationId],references:[id],onDelete:Cascade)
+  actorId String
+  state AllocationStatus
+  createdAt DateTime @default(now())
+  note String?
+  @@index([allocationId,createdAt])
+}
+model FoodRequest {
+  id String @id @default(uuid())
+  recipientId String
+  recipient User @relation(fields:[recipientId],references:[id])
+  category String
+  quantity Int
+  neededBy DateTime
+  notes String
+  status String @default("OPEN")
+  createdAt DateTime @default(now())
+  @@index([status,neededBy])
+}
+model Notification {
+  id String @id @default(uuid())
+  userId String
+  user User @relation(fields:[userId],references:[id],onDelete:Cascade)
+  text String
+  readAt DateTime?
+  createdAt DateTime @default(now())
+  @@index([userId,createdAt])
+}
+model Incident {
+  id String @id @default(uuid())
+  userId String
+  user User @relation(fields:[userId],references:[id])
+  allocationId String?
+  description String
+  status String @default("OPEN")
+  createdAt DateTime @default(now())
+  @@index([status,createdAt])
+}
+model AuditLog {
+  id String @id @default(uuid())
+  actorId String
+  actor User @relation(fields:[actorId],references:[id])
+  action String
+  target String
+  createdAt DateTime @default(now())
+  @@index([createdAt])
+}
+
+
+model Message {
+  id String @id @default(uuid())
+  allocationId String
+  allocation Allocation @relation(fields:[allocationId],references:[id],onDelete:Cascade)
+  senderId String
+  sender User @relation(fields:[senderId],references:[id])
+  text String
+  createdAt DateTime @default(now())
+  @@index([allocationId,createdAt])
+}
