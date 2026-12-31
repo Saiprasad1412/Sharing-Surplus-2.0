@@ -1205,6 +1205,15 @@ function ImpactPage() {
     </main>
   );
 }
+function GoogleSetup({onUser}:{onUser:(u:User)=>void}){
+ const router=useRouter(); const [role,R]=useState("INDIVIDUAL_DONOR"),[busy,B]=useState(false),[error,E]=useState("");
+ async function submit(e:React.FormEvent<HTMLFormElement>){
+  e.preventDefault();if(busy)return;B(true);E("");
+  try{const f=new FormData(e.currentTarget); const u=await api<User>("auth/google/setup",{name:f.get("name"),role,city:f.get("city"),area:f.get("area")});onUser(u);router.push("/workspace");}
+  catch(e){E(errorText(e));}finally{B(false);}
+ }
+ return <main className="shell auth-layout"><div className="auth-story"><span className="eyebrow">ONE COMMUNITY</span><h1>Make a difference.<br/><em>Your way.</em></h1><p>Choose how you want to participate. This is a one-time setup.</p></div><div className="auth-form panel"><span className="eyebrow">GOOGLE SIGN-IN</span><h2>Choose your role</h2><Notice text="Use a fictional display name and area in this public demo. Google name and email are not stored." />{error&&<Notice error text={error}/>}<form className="form-stack" onSubmit={submit}><Field label="Display name or organization" name="name"/><Field label="Your role" name="role"><select value={role} onChange={e=>R(e.target.value)}>{Object.entries(roles).filter(([r])=>r!=="ADMIN").map(([r,l])=><option key={r} value={r}>{l}</option>)}</select></Field><div className="form-row"><Field label="City" name="city"><Select name="city" options={cities}/></Field><Field label="Local area" name="area"/></div><button type="submit" className="button primary" disabled={busy}>{busy?"Finishing…":"Continue to workspace"}</button></form><a href="/login">Return to sign in</a></div></main>
+}
 function AuthPage({
   signup,
   initialRole,
@@ -1229,8 +1238,11 @@ function AuthPage({
   const [email, EM] = useState(""),
     [password, P] = useState("");
   const [demoAllowed, SetDemo] = useState(false);
+  const [googleAllowed, SetGoogle] = useState(false);
   const [publicDemo, SetPublicDemo] = useState(false);
   useEffect(() => {
+    api<{ enabled: boolean }>("auth/google/status").then(x=>SetGoogle(x.enabled)).catch(()=>SetGoogle(false));
+    if(new URLSearchParams(window.location.search).get("google")==="failed") E("Google sign-in could not be completed. Try again or sign in with your demo account.");
     api<{ demo: boolean; publicDemo?: boolean }>("health")
       .then((x) => {
         SetDemo(x.demo);
@@ -1327,6 +1339,7 @@ function AuthPage({
         )}
         {error && <Notice error text={error} />}
         {msg && <Notice text={msg} />}
+        {googleAllowed && <><a className="google-login" href="/api/auth/google/start"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 48 48"><path fill="#4285F4" d="M43.6 24.5c0-1.4-.1-2.7-.4-4H24v7.6h11a9.5 9.5 0 0 1-4.1 6.2v5h6.6c3.8-3.5 6.1-8.7 6.1-14.8z"/><path fill="#34A853" d="M24 44c5.5 0 10.1-1.8 13.5-4.7l-6.6-5c-1.8 1.2-4.1 1.9-6.9 1.9-5.3 0-9.8-3.6-11.4-8.4H5.8v5.2A20 20 0 0 0 24 44z"/><path fill="#FBBC05" d="M12.6 27.8a12 12 0 0 1 0-7.6V15H5.8a20 20 0 0 0 0 18z"/><path fill="#EA4335" d="M24 11.8c3 0 5.6 1 7.7 3l5.8-5.8A19.2 19.2 0 0 0 24 4 20 20 0 0 0 5.8 15l6.8 5.2C14.2 15.4 18.7 11.8 24 11.8z"/></svg>Continue with Google</a><p className="small muted">First visit? Choose your role after sign-in. Google profile details are not shared in this public demo.</p></>}
         <form onSubmit={submit} className="form-stack">
           {signup && (
             <>
@@ -1495,7 +1508,7 @@ export function SurplusApp({ path }: { path: string[] }) {
         <Discovery />
       ) : page === "impact" ? (
         <ImpactPage />
-      ) : page === "login" || page === "workspace" || page === "register" ? (
+      ) : page === "google-setup" ? <GoogleSetup onUser={U}/> : page === "login" || page === "workspace" || page === "register" ? (
         <AuthPage
           signup={page === "register"}
           initialRole={path[1]}

@@ -58,8 +58,20 @@ export const safeUser = (u: User) => ({
   suspended: u.suspended,
 });
 export const cookieName = "surplus_session";
+export const mobileEnabled = process.env.MOBILE_API_ENABLED === "true";
+export const mobileBearer = (req: Request): string | undefined => {
+  if (!mobileEnabled || req.cookies?.[cookieName] !== undefined) return undefined;
+  const value = req.headers.authorization;
+  const match = typeof value === "string" && value.match(/^Bearer (m_[A-Za-z0-9_-]{43})$/);
+  return match ? match[1] : undefined;
+};
+function sessionToken(req: Request): string | undefined {
+  const value = req.cookies?.[cookieName];
+  if (req.headers.authorization !== undefined) return mobileBearer(req);
+  return typeof value === "string" && /^[A-Za-z0-9_-]{43}$/.test(value) ? value : undefined;
+}
 const attempts = new Map<string, { count: number; until: number }>();
-function limit(key: string, max = 12) {
+export function limit(key: string, max = 12) {
   const now = Date.now();
   if (attempts.size > 2000) {
     for (const [k, v] of attempts) {
@@ -102,6 +114,7 @@ export async function register(body: unknown, req: Request) {
     throw new BadRequestException(
       "Hosted demo: use a fictional @example.invalid email, not personal information.",
     );
+  if (s.email.startsWith("google-") && s.email.endsWith("@example.invalid")) throw new ForbiddenException("Reserved Google sign-in account.");
   if (publicDemo && fixedDemo(s))
     throw new ForbiddenException("Reserved demo email prefix.");
   limit("register:" + req.ip);
@@ -123,7 +136,7 @@ export async function register(body: unknown, req: Request) {
     throw e;
   }
 }
-export async function signIn(body: unknown, req: Request, res: Response) {
+export async function signIn(body: unknown, req: Request, res: Response, mobile = false) {
   const s = parse(
     z.object({
       email: z
@@ -144,10 +157,15 @@ export async function signIn(body: unknown, req: Request, res: Response) {
     u.suspended
   )
     throw new UnauthorizedException("Email or password is incorrect.");
+  attempts.delete("email:" + s.email);
+  return issueSession(u, req, res, mobile);
+}
+export async function issueSession(u: User, req: Request, res: Response, mobile = false) {
+  if (mobile && (!mobileEnabled || req.cookies?.[cookieName] !== undefined || req.headers.authorization !== undefined)) throw new ForbiddenException("Mobile login must not use an existing browser session.");
   const old = req.cookies?.[cookieName];
   if (typeof old === "string")
     await db.session.deleteMany({ where: { tokenHash: sha(old) } });
-  const token = randomBytes(32).toString("base64url");
+  const token = (mobile ? "m_" : "") + randomBytes(32).toString("base64url");
   await db.session.create({
     data: {
       tokenHash: sha(token),
@@ -155,18 +173,18 @@ export async function signIn(body: unknown, req: Request, res: Response) {
       expiresAt: new Date(Date.now() + 7 * 86400000),
     },
   });
-  res.cookie(cookieName, token, {
+  if (!mobile) res.cookie(cookieName, token, {
     httpOnly: true,
     sameSite: "strict",
     secure: publicDemo || (process.env.NODE_ENV === "production" && !demo),
     maxAge: 7 * 86400000,
     path: "/",
   });
-  attempts.delete("email:" + s.email);
-  return safeUser(u);
+
+  return mobile ? { user: safeUser(u), token } : safeUser(u);
 }
 export async function authenticate(req: Request): Promise<User> {
-  const token = req.cookies?.[cookieName];
+  const token = sessionToken(req);
   if (typeof token !== "string" || token.length > 100)
     throw new UnauthorizedException("Sign in to continue.");
   const s = await db.session.findUnique({
@@ -178,7 +196,7 @@ export async function authenticate(req: Request): Promise<User> {
   return s.user;
 }
 export async function signOut(req: Request, res: Response) {
-  const token = req.cookies?.[cookieName];
+  const token = sessionToken(req);
   if (typeof token === "string" && token.length <= 100)
     await db.session.deleteMany({ where: { tokenHash: sha(token) } });
   res.clearCookie(cookieName, { path: "/" });
@@ -206,7 +224,7 @@ export async function revokeOthers(u: User, req: Request) {
       "Shared demo sessions cannot revoke other visitors’ sessions.",
     );
   await db.session.deleteMany({
-    where: { userId: u.id, tokenHash: { not: sha(req.cookies[cookieName]) } },
+    where: { userId: u.id, tokenHash: { not: sha(sessionToken(req)!) } },
   });
   return { ok: true };
 }

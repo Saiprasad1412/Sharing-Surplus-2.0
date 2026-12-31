@@ -48,6 +48,7 @@ model User {
   name String
   email String @unique
   passwordHash String
+  googleSubjectHash String? @unique
   role Role
   verification Verification @default(PENDING)
   city String
@@ -236,4 +237,18 @@ model PhotoAsset {
   bytes Bytes
   size Int
   createdAt DateTime @default(now())
+}
+
+model GoogleOAuthFlow {
+  stateHash String @id
+  mode String
+  nonce String
+  verifier String
+  mobileChallenge String?
+  stage String @default("PENDING")
+  subjectHash String?
+  grantHash String? @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  @@index([expiresAt])
 }

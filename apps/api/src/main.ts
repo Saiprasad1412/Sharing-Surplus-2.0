@@ -21,6 +21,8 @@ import { z } from "zod";
 import { db, demo, publicDemo } from "./db";
 import {
   authenticate,
+  mobileEnabled,
+  mobileBearer,
   fixedDemo,
   parse,
   register,
@@ -59,6 +61,7 @@ import {
   failHandoff,
   runOperations,
 } from "./operations";
+import { googleConfigured, googleStart, googleCallback, googleWebSetup, googleMobileFinish } from "./google-auth";
 @Controller("api")
 class ApiController {
   @Get("health") async health() {
@@ -102,6 +105,11 @@ class ApiController {
       volunteers,
     };
   }
+  @Get("auth/google/status") googleStatus() { return { enabled: googleConfigured(), mobileEnabled }; }
+  @Get("auth/google/start") googleStartRoute(@Req() r:Request,@Res() s:Response){return googleStart(r,s);}
+  @Get("auth/google/callback") googleCallbackRoute(@Req() r:Request,@Res() s:Response){return googleCallback(r,s);}
+  @Post("auth/google/setup") googleSetup(@Req() r:Request,@Res({passthrough:true}) s:Response,@Body() b:unknown){return googleWebSetup(r,s,b);}
+  @Post("mobile/auth/google/finish") mobileGoogle(@Req() r:Request,@Res({passthrough:true}) s:Response,@Body() b:unknown){return googleMobileFinish(r,s,b);}
   @Post("auth/register") register(@Body() b: unknown, @Req() r: Request) {
     return register(b, r);
   }
@@ -111,6 +119,25 @@ class ApiController {
     @Res({ passthrough: true }) res: Response,
   ) {
     return signIn(b, r, res);
+  }
+  @Post("mobile/auth/register") mobileRegister(@Body() b: unknown, @Req() r: Request) {
+    if (!mobileEnabled) throw new NotFoundException();
+    if (r.cookies?.surplus_session !== undefined || r.headers.authorization !== undefined)
+      throw new ForbiddenException("Mobile registration cannot use an existing browser session.");
+    if (demo) {
+      const { email } = parse(z.object({email:z.email().transform(v=>v.toLowerCase())}), b);
+      if (!email.endsWith("@example.invalid") || email.startsWith("demo-"))
+        throw new BadRequestException("Use a fictional @example.invalid email, not a shared demo email.");
+    }
+    return register(b, r);
+  }
+  @Post("mobile/auth/login") mobileLogin(
+    @Body() b: unknown,
+    @Req() r: Request,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    if (!mobileEnabled) throw new NotFoundException();
+    return signIn(b, r, res, true);
   }
   @Post("auth/logout") logout(
     @Req() r: Request,
@@ -747,17 +774,28 @@ async function main() {
   });
   if (publicDemo)
     app.getHttpAdapter().getInstance().set("trust proxy", "loopback");
+  // Only the exact local Expo preview origin gets browser CORS; native clients send no Origin.
+  const mobileOrigin = mobileEnabled && process.env.NODE_ENV !== "production" ? process.env.MOBILE_WEB_ORIGIN : undefined;
+  if (mobileOrigin) app.enableCors({ origin: mobileOrigin, credentials: false, methods: ["GET","POST","OPTIONS"], allowedHeaders: ["Content-Type","Authorization"] });
   app.use(helmet({ contentSecurityPolicy: false }));
   app.use(cookieParser());
   app.use(json({ limit: "1mb" }));
   app.use((req: Request, res: Response, next: NextFunction) => {
     res.setHeader("Cache-Control", "no-store");
+    if (req.headers.authorization !== undefined && (!mobileBearer(req) ||
+      (req.headers.origin !== undefined && req.headers.origin !== mobileOrigin))) {
+      return res.status(403).json({ message: "Mobile authorization not allowed." });
+    }
     if (!["GET", "HEAD", "OPTIONS"].includes(req.method)) {
       const allowed =
         process.env.APP_ORIGIN ||
         process.env.RENDER_EXTERNAL_URL ||
         "http://127.0.0.1:4310";
-      if (req.headers.origin !== allowed)
+      const mobileRequest = mobileEnabled &&
+        (["/api/mobile/auth/login", "/api/mobile/auth/register", "/api/mobile/auth/google/finish"].includes(req.path) || !!mobileBearer(req)) &&
+        req.cookies?.surplus_session === undefined &&
+        (req.headers.origin === undefined || req.headers.origin === mobileOrigin);
+      if (req.headers.origin !== allowed && !mobileRequest)
         return res.status(403).json({ message: "Request origin not allowed." });
       if (!req.is("application/json"))
         return res.status(415).json({ message: "JSON requests only." });
